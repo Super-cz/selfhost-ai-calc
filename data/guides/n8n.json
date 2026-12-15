@@ -1,0 +1,124 @@
+{
+  "slug": "n8n",
+  "title": "n8n Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "n8n-io/n8n",
+  "repo_url": "https://github.com/n8n-io/n8n",
+  "category": "Workflow Automation",
+  "updated_at": "2026-12-15",
+  "verified_version": "n8n@3.6.4",
+  "stars_snapshot": 214193,
+  "license": "Sustainable Use License",
+  "summary": "Self-hosted visual workflow automation and AI agent orchestration engine with 400+ integrations, webhook triggers, and queue-mode worker scaling.",
+  "verdict_150w": "Self-hosting n8n is the highest-ROI infrastructure switch for teams executing more than 5,000 workflow steps per month. While n8n Cloud Starter bills $24/month for capped executions, a $4.99–$6.99/month 4GB–8GB KVM VPS handles tens of thousands of daily runs with zero per-step surcharge. A single Node.js instance idles near 380 MB RAM using SQLite, but production AI agent loops and parallel webhook bursts require PostgreSQL and a 2 GB RAM floor to prevent V8 heap crashes during large JSON payload transforms. Only upgrade to queue mode with Redis and dedicated worker replicas once sustained concurrency exceeds 15 simultaneous executions or heavy binary file processing saturates the single event loop.",
+  "hardware_profile": {
+    "base_ram_gb": 2.0,
+    "per_10_users_ram_gb": 0.7,
+    "base_vcpu": 2,
+    "base_disk_gb": 20,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 0.85,
+      "database_cache": 0.55,
+      "vector_index": 0.15,
+      "os_headroom": 0.45
+    },
+    "saas_cloud_equivalent_usd_mo": 24.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  postgres:\n    image: postgres:16-alpine\n    restart: unless-stopped\n    environment:\n      POSTGRES_USER: n8n\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_pw}\n      POSTGRES_DB: n8n\n    volumes:\n      - postgres_data:/var/lib/postgresql/data\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U n8n -d n8n\"]\n      interval: 10s\n      timeout: 5s\n      retries: 5\n\n  n8n:\n    image: docker.n8n.io/n8nio/n8n:latest\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:5678:5678\"\n    environment:\n      DB_TYPE: postgresdb\n      DB_POSTGRESDB_HOST: postgres\n      DB_POSTGRESDB_PORT: 5432\n      DB_POSTGRESDB_DATABASE: n8n\n      DB_POSTGRESDB_USER: n8n\n      DB_POSTGRESDB_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_pw}\n      N8N_HOST: ${N8N_HOST:-n8n.example.com}\n      N8N_PORT: 5678\n      N8N_PROTOCOL: https\n      WEBHOOK_URL: https://${N8N_HOST:-n8n.example.com}/\n      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-replace_with_32_byte_hex}\n      EXECUTIONS_DATA_PRUNE: \"true\"\n      EXECUTIONS_DATA_MAX_AGE: 168\n      NODE_OPTIONS: \"--max-old-space-size=1536\"\n    depends_on:\n      postgres:\n        condition: service_healthy\n    volumes:\n      - n8n_data:/home/node/.n8n\n\nvolumes:\n  postgres_data:\n  n8n_data:",
+    "default_port": 5678,
+    "container_service_name": "n8n",
+    "env_vars": [
+      {
+        "name": "N8N_HOST",
+        "default": "n8n.example.com",
+        "description": "Public domain name used for OAuth callbacks and editor origin checks.",
+        "required": true
+      },
+      {
+        "name": "N8N_ENCRYPTION_KEY",
+        "default": "replace_with_32_byte_hex",
+        "description": "Static AES key encrypting stored API credentials; losing it locks existing secrets.",
+        "required": true
+      },
+      {
+        "name": "POSTGRES_PASSWORD",
+        "default": "change_me_strong_pw",
+        "description": "PostgreSQL password shared between database and n8n main container.",
+        "required": true
+      },
+      {
+        "name": "EXECUTIONS_DATA_MAX_AGE",
+        "default": "168",
+        "description": "Hours before completed workflow execution logs are pruned to save NVMe disk.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "n8n.example.com {\n  reverse_proxy 127.0.0.1:5678 {\n    flush_interval -1\n  }\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Create persistent directory and generate cryptographic secrets",
+      "description": "Provision a dedicated workspace directory and generate non-guessable encryption keys so stored OAuth tokens survive container recreations.",
+      "commands": "mkdir -p ~/stacks/n8n && cd ~/stacks/n8n\ncat <<EOF > .env\nN8N_HOST=n8n.yourdomain.com\nN8N_ENCRYPTION_KEY=$(openssl rand -hex 32)\nPOSTGRES_PASSWORD=$(openssl rand -hex 20)\nEOF"
+    },
+    {
+      "step_title": "2. Launch PostgreSQL and n8n Compose stack",
+      "description": "Pull verified container images and verify PostgreSQL passes its readiness probe before n8n initializes schema migrations.",
+      "commands": "docker compose pull\ndocker compose up -d\ndocker compose ps"
+    },
+    {
+      "step_title": "3. Configure TLS reverse proxy and verify webhook health",
+      "description": "Ensure the health endpoint responds cleanly over loopback and confirm public HTTPS webhook routing works for external triggers.",
+      "commands": "curl -fsS http://127.0.0.1:5678/healthz\ndocker compose logs --tail=40 n8n"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory",
+      "cause": "Large HTTP batch responses, unpaginated RSS/API payloads, or recursive AI Agent loops exceed Node.js default memory ceiling.",
+      "fix_commands": "# Raise V8 heap ceiling inside container environment while keeping container cap above it:\n# Add NODE_OPTIONS=\"--max-old-space-size=2048\" and bump VPS RAM to 4 GB.\ndocker compose up -d --force-recreate n8n"
+    },
+    {
+      "error_signature": "Error: SQLITE_BUSY: database is locked",
+      "cause": "Running concurrent cron triggers and UI edits against SQLite instead of PostgreSQL causes write lock contention.",
+      "fix_commands": "# Switch DB_TYPE=postgresdb in docker-compose.yml as shown above, then verify connections:\ndocker compose exec postgres psql -U n8n -c 'SELECT count(*) FROM pg_stat_activity;'"
+    },
+    {
+      "error_signature": "Mismatching origin / OAuth redirect URI invalid (http://localhost:5678)",
+      "cause": "WEBHOOK_URL or N8N_PROTOCOL was omitted behind a TLS reverse proxy, causing n8n to emit internal HTTP callback URLs.",
+      "fix_commands": "# Set WEBHOOK_URL=https://n8n.yourdomain.com/ and N8N_PROXY_HOPS=1 in .env, then restart:\ndocker compose up -d n8n"
+    },
+    {
+      "error_signature": "ENOSPC: no space left on device inside /home/node/.n8n",
+      "cause": "Unpruned binary execution payloads and verbose AI conversation state fill small 20 GB VPS boot volumes within weeks.",
+      "fix_commands": "# Enable automatic execution pruning and vacuum old binary artifacts:\n# Set EXECUTIONS_DATA_PRUNE=true and EXECUTIONS_DATA_MAX_AGE=72\ndocker system df && docker compose exec postgres psql -U n8n -c 'VACUUM FULL execution_entity;'"
+    }
+  ],
+  "architecture_notes": "n8n runs a Node.js backend paired with a TypeORM database layer and an optional BullMQ Redis queue architecture. In single-instance mode, the editor UI, cron scheduler, webhook listener, and execution workers share one V8 event loop. This minimizes baseline memory to roughly 0.85 GB for n8n plus 0.55 GB for PostgreSQL shared buffers, fitting comfortably inside a 2 GB to 4 GB KVM VPS. Memory spikes occur when workflows pull multi-megabyte JSON arrays into Function/Code nodes or retain base64 binary attachments across multiple loop iterations; each parallel webhook duplicates that payload graph in V8 heap.\n\nFor AI agent workflows using tool calls and LangChain nodes, CPU usage remains modest because inference latency sits on upstream LLM providers, while RAM and database IOPS dominate as execution history accumulates. Keeping EXECUTIONS_DATA_PRUNE enabled and storing binary execution data on filesystem rather than Postgres rows keeps database working set size flat. When scaling past 15 concurrent executions, split into main + worker containers backed by Redis so UI responsiveness never stalls during long-running agent tool loops.",
+  "faqs": [
+    {
+      "question": "Can n8n run reliably on a 1 GB RAM free-tier VPS?",
+      "answer": "Not safely in production. While an idle SQLite instance starts around 350 MB, importing complex AI workflow JSON or triggering two simultaneous webhooks easily spikes Node.js RSS past 950 MB and triggers the Linux OOM killer. Provision at least 2 GB RAM (4 GB recommended with PostgreSQL)."
+    },
+    {
+      "question": "When should I switch n8n from SQLite to PostgreSQL?",
+      "answer": "Always use PostgreSQL for anything beyond local desktop experimentation. PostgreSQL eliminates SQLITE_BUSY errors during parallel webhook bursts, supports queue-mode multi-worker scaling, and enables clean point-in-time pg_dump backups without stopping the server."
+    },
+    {
+      "question": "How much disk space do n8n execution logs consume?",
+      "answer": "Without pruning, AI workflows storing full prompt/completion transcripts consume 50–300 MB per thousand runs. Enabling EXECUTIONS_DATA_PRUNE=true with a 7-day retention window typically holds total disk usage under 5 GB on a 20 GB NVMe volume."
+    },
+    {
+      "question": "How does self-hosted n8n connect to local Ollama or vLLM models?",
+      "answer": "Place Ollama or vLLM on the same Docker bridge network or point the n8n Ollama Chat Model node at http://host.docker.internal:11434 (with extra_hosts configured) so inference traffic stays off the public internet."
+    }
+  ]
+}

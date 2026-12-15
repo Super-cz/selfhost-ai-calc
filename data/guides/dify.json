@@ -1,0 +1,124 @@
+{
+  "slug": "dify",
+  "title": "Dify Self-Hosting Guide & Multi-Container Sizing Calculator (2026)",
+  "repo_full_name": "langgenius/dify",
+  "repo_url": "https://github.com/langgenius/dify",
+  "category": "AI Agents",
+  "updated_at": "2026-12-15",
+  "verified_version": "1.21.0",
+  "stars_snapshot": 163092,
+  "license": "Dify Open Source License",
+  "summary": "Production agentic workflow builder and RAG platform bundling Python API workers, Celery queues, Next.js frontend, PostgreSQL, Redis, Sandbox, and vector stores.",
+  "verdict_150w": "Dify is substantially heavier than single-binary AI frontends because its official docker-compose.yaml orchestrates nine cooperating containers: API server, Celery worker, Next.js web UI, PostgreSQL, Redis, Code Sandbox, SSRF proxy, Nginx, and a vector store such as Qdrant or Weaviate. Do not attempt to run Dify on a 2 GB or 4 GB VPS—container initialization alone regularly exceeds 4.2 GB RSS and crashes Celery workers mid-indexing. An 8 GB RAM / 4 vCPU NVMe VPS (typically $6.99–$8.49/month) is the true minimum entry tier for small teams, while heavy PDF chunking and multi-tenant RAG workspaces should start at 16 GB RAM. Compared against Dify Cloud Team tiers ($59+/mo), self-hosting pays for itself immediately for teams indexing private knowledge bases.",
+  "hardware_profile": {
+    "base_ram_gb": 8.0,
+    "per_10_users_ram_gb": 1.6,
+    "base_vcpu": 4,
+    "base_disk_gb": 40,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 3.4,
+      "database_cache": 1.8,
+      "vector_index": 1.8,
+      "os_headroom": 1.0
+    },
+    "saas_cloud_equivalent_usd_mo": 59.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  db:\n    image: postgres:15-alpine\n    restart: always\n    environment:\n      PGUSER: postgres\n      POSTGRES_PASSWORD: ${DB_PASSWORD:-difyai_change_me}\n      POSTGRES_DB: dify\n    volumes:\n      - dify_pg:/var/lib/postgresql/data\n    healthcheck:\n      test: [\"CMD\", \"pg_isready\", \"-U\", \"postgres\"]\n      interval: 5s\n      retries: 10\n\n  redis:\n    image: redis:7-alpine\n    restart: always\n    command: redis-server --requirepass ${REDIS_PASSWORD:-dify_redis_pw}\n    volumes:\n      - dify_redis:/data\n\n  qdrant:\n    image: qdrant/qdrant:v1.16.0\n    restart: always\n    volumes:\n      - dify_qdrant:/qdrant/storage\n\n  api:\n    image: langgenius/dify-api:1.21.0\n    restart: always\n    environment:\n      MODE: api\n      SECRET_KEY: ${SECRET_KEY:-replace_with_openssl_rand_base64_42}\n      DB_HOST: db\n      DB_USERNAME: postgres\n      DB_PASSWORD: ${DB_PASSWORD:-difyai_change_me}\n      DB_DATABASE: dify\n      REDIS_HOST: redis\n      REDIS_PASSWORD: ${REDIS_PASSWORD:-dify_redis_pw}\n      VECTOR_STORE: qdrant\n      QDRANT_URL: http://qdrant:6333\n    depends_on:\n      db:\n        condition: service_healthy\n\n  worker:\n    image: langgenius/dify-api:1.21.0\n    restart: always\n    environment:\n      MODE: worker\n      SECRET_KEY: ${SECRET_KEY:-replace_with_openssl_rand_base64_42}\n      DB_HOST: db\n      DB_USERNAME: postgres\n      DB_PASSWORD: ${DB_PASSWORD:-difyai_change_me}\n      DB_DATABASE: dify\n      REDIS_HOST: redis\n      REDIS_PASSWORD: ${REDIS_PASSWORD:-dify_redis_pw}\n      VECTOR_STORE: qdrant\n      QDRANT_URL: http://qdrant:6333\n    depends_on:\n      - api\n\n  web:\n    image: langgenius/dify-web:1.21.0\n    restart: always\n    ports:\n      - \"127.0.0.1:3000:3000\"\n    environment:\n      CONSOLE_API_URL: ${PUBLIC_URL:-https://dify.example.com}\n      APP_API_URL: ${PUBLIC_URL:-https://dify.example.com}\n\nvolumes:\n  dify_pg:\n  dify_redis:\n  dify_qdrant:",
+    "default_port": 3000,
+    "container_service_name": "api",
+    "env_vars": [
+      {
+        "name": "SECRET_KEY",
+        "default": "replace_with_openssl_rand_base64_42",
+        "description": "Master Flask/FastAPI encryption key generated via openssl rand -base64 42.",
+        "required": true
+      },
+      {
+        "name": "DB_PASSWORD",
+        "default": "difyai_change_me",
+        "description": "Shared PostgreSQL password for api and Celery worker containers.",
+        "required": true
+      },
+      {
+        "name": "VECTOR_STORE",
+        "default": "qdrant",
+        "description": "Selected RAG vector engine (qdrant uses markedly less RAM than Weaviate).",
+        "required": true
+      },
+      {
+        "name": "PUBLIC_URL",
+        "default": "https://dify.example.com",
+        "description": "External HTTPS URL exposed by reverse proxy for console and WebApp APIs.",
+        "required": true
+      }
+    ],
+    "reverse_proxy_caddyfile": "dify.example.com {\n  handle /console/api/* {\n    reverse_proxy 127.0.0.1:5001\n  }\n  handle /v1/* {\n    reverse_proxy 127.0.0.1:5001\n  }\n  handle {\n    reverse_proxy 127.0.0.1:3000\n  }\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Clone official Dify compose bundle or create hardened slim stack",
+      "description": "Using Qdrant instead of Weaviate trims baseline vector memory consumption by ~900 MB on entry-level VPS nodes.",
+      "commands": "mkdir -p ~/stacks/dify && cd ~/stacks/dify\ncat <<EOF > .env\nSECRET_KEY=$(openssl rand -base64 42)\nDB_PASSWORD=$(openssl rand -hex 20)\nREDIS_PASSWORD=$(openssl rand -hex 20)\nPUBLIC_URL=https://dify.yourdomain.com\nEOF"
+    },
+    {
+      "step_title": "2. Start database, vector store, API, worker, and web containers",
+      "description": "Pull version-pinned images and wait for database migrations and Celery queues to finish initializing.",
+      "commands": "docker compose up -d\ndocker compose logs -f api worker --tail=60"
+    },
+    {
+      "step_title": "3. Check health and monitor initial RAM headroom",
+      "description": "Confirm no container entered a crash-restart loop and inspect live memory usage across services.",
+      "commands": "docker stats --no-stream\ncurl -I http://127.0.0.1:3000/install"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "dify-worker exited with code 137 (SIGKILL / OOMKilled)",
+      "cause": "Unstructured PDF parsing and batch embedding jobs in Celery exceed container or host RAM when running on <= 4 GB hosts.",
+      "fix_commands": "# Switch VECTOR_STORE=qdrant, cap CELERY_WORKER_AMOUNT=1, and upgrade to >= 8 GB RAM:\nfree -m && dmesg -T | grep -i -E 'oom|killed process' | tail -n 10"
+    },
+    {
+      "error_signature": "Sandbox SSRF proxy connection refused (http://sandbox:8194)",
+      "cause": "Code execution nodes in Dify workflows require the official dify-sandbox and ssrf_proxy containers on the same internal network.",
+      "fix_commands": "# Use official langgenius/dify/docker/docker-compose.yaml if enabling Python/JS code nodes:\ndocker compose ps sandbox ssrf_proxy && docker compose restart sandbox"
+    },
+    {
+      "error_signature": "Database migration failed: alembic.util.exc.CommandError",
+      "cause": "API container launched before PostgreSQL finished initial cluster creation or mismatched Dify upgrade tag.",
+      "fix_commands": "docker compose exec api flask db upgrade\ndocker compose restart api worker"
+    },
+    {
+      "error_signature": "502 Bad Gateway on /console/api/setup after reverse proxy setup",
+      "cause": "Reverse proxy routes all traffic to port 3000 (Next.js) without forwarding /console/api and /v1 paths to port 5001 (API).",
+      "fix_commands": "# Expose api port 5001 to 127.0.0.1:5001 and apply the path-split Caddyfile above:\ncaddy reload --config /etc/caddy/Caddyfile"
+    }
+  ],
+  "architecture_notes": "Dify separates HTTP request handling (Gunicorn Flask API), asynchronous document ingestion and workflow execution (Celery workers), and a Next.js console UI. Under idle conditions with Qdrant enabled, PostgreSQL consumes roughly 0.8 GB, Redis and Qdrant consume 1.2–1.8 GB combined, the Python API + Celery master consume ~2.4 GB, and Next.js SSR consumes ~0.6 GB. Adding plugin daemon and sandbox containers pushes resting memory over 5.5 GB before the first document is uploaded.\n\nThe largest runtime RAM spikes happen during Knowledge Base ingestion: PDF/DOCX extraction workers load Unstructured/PyPDF pipelines plus dense embedding chunks into Celery memory concurrently. Reducing CELERY_WORKER_AMOUNT from default concurrency down to 1–2 processes and avoiding Weaviate JVM/Go heap overhead keeps 8 GB VPS nodes stable. On 16 GB+ instances, Dify comfortably serves 30–60 concurrent users and hundreds of thousands of indexed RAG chunks.",
+  "faqs": [
+    {
+      "question": "Why does Dify need 8 GB RAM when n8n runs fine on 2 GB?",
+      "answer": "n8n is a single Node.js process plus PostgreSQL, whereas Dify runs separate Python Gunicorn API servers, multi-process Celery ingestion workers, Next.js frontend, PostgreSQL, Redis, Qdrant/Weaviate, and an isolated code-execution sandbox."
+    },
+    {
+      "question": "Which vector database in Dify uses the least memory?",
+      "answer": "Qdrant and pgvector use significantly less baseline RAM than Milvus or Weaviate on small VPS hosts. Selecting Qdrant in .env keeps idle vector engine overhead around 150–300 MB for modest document collections."
+    },
+    {
+      "question": "Can I use Dify purely with cloud LLM APIs without a GPU?",
+      "answer": "Yes. Dify does not require a local GPU; most production deployments connect Dify to OpenRouter, DeepSeek, OpenAI, or Anthropic APIs while hosting Dify itself on an 8 GB or 16 GB CPU VPS."
+    },
+    {
+      "question": "How do I back up Dify safely before upgrading versions?",
+      "answer": "Stop the api and worker containers briefly, run pg_dumpall against the PostgreSQL container, archive the ./volumes/app/storage and qdrant directories, and store your .env SECRET_KEY externally."
+    }
+  ]
+}

@@ -1,0 +1,124 @@
+{
+  "slug": "open-webui",
+  "title": "Open WebUI Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "open-webui/open-webui",
+  "repo_url": "https://github.com/open-webui/open-webui",
+  "category": "AI Agents",
+  "updated_at": "2026-12-15",
+  "verified_version": "v0.14.0",
+  "stars_snapshot": 161103,
+  "license": "Open WebUI License",
+  "summary": "Self-hosted ChatGPT-grade AI workspace with built-in RAG, RBAC, web search, voice/image tooling, and native connectors for Ollama, OpenAI, and LiteLLM.",
+  "verdict_150w": "Open WebUI is the fastest drop-in replacement for $20/seat ChatGPT Team subscriptions when paired with external OpenRouter, DeepSeek, or Anthropic APIs. Running the UI server without bundled local model weights requires zero GPU and fits comfortably on a 4 GB RAM / 2 vCPU VPS ($4.59–$4.99/month) for teams up to 25 users. The hidden memory trap is Open WebUI's default embedded SentenceTransformers embedding model and ChromaDB/SQLite vector cache: uploading large PDFs causes Python worker RAM to jump from 0.9 GB idle to over 2.6 GB. Offloading embeddings to an API provider or setting CHUNK_SIZE carefully avoids OOM kills on 2 GB nodes. For 50+ active employees, swap SQLite for PostgreSQL and mount external Qdrant or pgvector.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 0.9,
+    "base_vcpu": 2,
+    "base_disk_gb": 25,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 1.6,
+      "database_cache": 0.8,
+      "vector_index": 1.0,
+      "os_headroom": 0.6
+    },
+    "saas_cloud_equivalent_usd_mo": 25.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  open-webui:\n    image: ghcr.io/open-webui/open-webui:v0.14.0\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:3000:8080\"\n    environment:\n      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:-replace_with_32_byte_secret}\n      OPENAI_API_BASE_URL: ${OPENAI_API_BASE_URL:-https://openrouter.ai/api/v1}\n      OPENAI_API_KEY: ${OPENAI_API_KEY:-}\n      ENABLE_OLLAMA_API: \"false\"\n      ENABLE_SIGNUP: \"false\"\n      RAG_EMBEDDING_ENGINE: ${RAG_EMBEDDING_ENGINE:-openai}\n      UVICORN_WORKERS: \"2\"\n    volumes:\n      - open_webui_data:/app/backend/data\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-fsS\", \"http://127.0.0.1:8080/health\"]\n      interval: 15s\n      timeout: 5s\n      retries: 5\n\nvolumes:\n  open_webui_data:",
+    "default_port": 3000,
+    "container_service_name": "open-webui",
+    "env_vars": [
+      {
+        "name": "WEBUI_SECRET_KEY",
+        "default": "replace_with_32_byte_secret",
+        "description": "JWT session signing secret; setting explicitly prevents logouts across upgrades.",
+        "required": true
+      },
+      {
+        "name": "OPENAI_API_BASE_URL",
+        "default": "https://openrouter.ai/api/v1",
+        "description": "Upstream OpenAI-compatible gateway (OpenRouter, LiteLLM, or local vLLM).",
+        "required": true
+      },
+      {
+        "name": "ENABLE_OLLAMA_API",
+        "default": "false",
+        "description": "Disable when running purely on Cloud APIs to eliminate background Ollama polling timeouts.",
+        "required": false
+      },
+      {
+        "name": "ENABLE_SIGNUP",
+        "default": "false",
+        "description": "Lock public user registrations after creating your initial admin account.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "chat.example.com {\n  reverse_proxy 127.0.0.1:3000 {\n    flush_interval -1\n  }\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Generate persistent secret and configure upstream gateway",
+      "description": "Create an isolated stack folder and disable unused local Ollama discovery if routing to cloud APIs or LiteLLM.",
+      "commands": "mkdir -p ~/stacks/open-webui && cd ~/stacks/open-webui\ncat <<EOF > .env\nWEBUI_SECRET_KEY=$(openssl rand -hex 32)\nOPENAI_API_BASE_URL=https://openrouter.ai/api/v1\nOPENAI_API_KEY=sk-or-v1-your-key-here\nEOF"
+    },
+    {
+      "step_title": "2. Start Open WebUI container and verify boot sequence",
+      "description": "First boot pre-caches frontend assets and initializes SQLite/Chroma tables inside /app/backend/data.",
+      "commands": "docker compose pull\ndocker compose up -d\ndocker compose logs -f open-webui --tail=50"
+    },
+    {
+      "step_title": "3. Register initial admin user and disable open signups",
+      "description": "Open the web console once through an SSH tunnel or Caddy HTTPS domain, claim admin, and lock ENABLE_SIGNUP.",
+      "commands": "curl -fsS http://127.0.0.1:3000/health\n# After creating admin in UI, verify ENABLE_SIGNUP=false in Admin Settings -> General."
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "Container stuck in unhealthy/boot loop or 60s UI freeze on login",
+      "cause": "ENABLE_OLLAMA_API defaults to true and blocks startup threads while probing unreachable Ollama URLs or downloading default HuggingFace embedding weights.",
+      "fix_commands": "# Set ENABLE_OLLAMA_API=false and RAG_EMBEDDING_ENGINE=openai in .env, then restart:\ndocker compose up -d --force-recreate open-webui"
+    },
+    {
+      "error_signature": "sqlite3.OperationalError: database is locked during team chat bursts",
+      "cause": "Multiple Uvicorn workers contending over SQLite write locks when >15 users stream simultaneous chats and RAG uploads.",
+      "fix_commands": "# Add DATABASE_URL=postgresql://user:pw@postgres:5432/webui and attach a postgres:16-alpine container:\ndocker compose logs open-webui | grep -i locked"
+    },
+    {
+      "error_signature": "WebSocket connection failed / token stream buffers in chunks behind Nginx or Caddy",
+      "cause": "Reverse proxy lacks WebSocket upgrade headers or response buffering delays SSE/Socket.IO streaming tokens.",
+      "fix_commands": "# In Caddy add flush_interval -1; in Nginx add proxy_buffering off and Upgrade/Connection headers."
+    },
+    {
+      "error_signature": "OOMKilled (exit 137) right after uploading a 50-page PDF",
+      "cause": "Local SentenceTransformers PyTorch CPU inference + OCR spikes container memory by 1.8 GB on a single worker.",
+      "fix_commands": "# Switch RAG_EMBEDDING_ENGINE=openai (remote embeddings) or bump VPS plan to >= 4 GB RAM:\ndocker stats --no-stream open-webui"
+    }
+  ],
+  "architecture_notes": "Open WebUI bundles a compiled SvelteKit static frontend served by a Python FastAPI + Uvicorn backend alongside Socket.IO for real-time token streaming and multi-user state sync. By default, it embeds both SQLite for chat history and local PyTorch/ONNX embedding pipelines inside the same container image—which explains why the container image exceeds 4 GB on disk and why CPU/RAM usage surges sharply during document indexing even when chats use external APIs.\n\nDisabling ENABLE_OLLAMA_API when using external endpoints eliminates background connection probes, while switching RAG_EMBEDDING_ENGINE to OpenAI-compatible embeddings cuts idle container RAM from ~1.8 GB down to ~0.9 GB. For multi-user deployments exceeding 25 daily active users, setting DATABASE_URL to PostgreSQL with pgvector or pairing with Qdrant removes SQLite write contention and keeps latency crisp.",
+  "faqs": [
+    {
+      "question": "Does Open WebUI require a GPU if I only connect OpenRouter or DeepSeek APIs?",
+      "answer": "No GPU is required. Set ENABLE_OLLAMA_API=false and use remote embeddings so the entire workspace runs smoothly on a $4.99/month 4 GB CPU KVM VPS."
+    },
+    {
+      "question": "Why is the Open WebUI Docker image so large (>4 GB)?",
+      "answer": "The standard image bundles Python ML dependencies (PyTorch CPU wheels, SentenceTransformers, Whisper, and document extractors) for offline local RAG. Reserve at least 25 GB NVMe disk so image updates never run out of space."
+    },
+    {
+      "question": "How much cheaper is Open WebUI + API vs ChatGPT Team?",
+      "answer": "For a 10-person team paying $250–$300/month in ChatGPT Team seats, moving to Open WebUI on a $5/month VPS plus pay-as-you-go DeepSeek/Claude/GPT API usage typically cuts total monthly spend by 60–85%."
+    },
+    {
+      "question": "Should I put LiteLLM in front of Open WebUI?",
+      "answer": "Yes for teams needing per-user budget caps, multi-provider automatic fallback on 429 rate limits, and unified token cost auditing across OpenRouter, Anthropic, and local Ollama."
+    }
+  ]
+}

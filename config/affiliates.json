@@ -1,0 +1,317 @@
+{
+  "disclosure": "Independent benchmark data compiled from public specs and automated probes. External cloud links default to direct vendor URLs; if referral links are configured later, they are marked rel=\"sponsored nofollow\" at zero extra cost to you.",
+  "providers": [
+    {
+      "id": "hetzner",
+      "name": "Hetzner Cloud",
+      "category": "vps",
+      "clean_url": "https://www.hetzner.com/cloud/",
+      "affiliate_url": "",
+      "payout_model": "Direct vendor link (EU/US NVMe price-performance benchmark)",
+      "plans": [
+        {
+          "plan_id": "hetzner-cx22",
+          "name": "Hetzner CX22",
+          "vcpu": 2,
+          "ram_gb": 4,
+          "vram_gb": 0,
+          "nvme_gb": 40,
+          "monthly_usd": 4.59,
+          "hourly_usd": 0.007,
+          "regions": "US-East / US-West / EU",
+          "best_for": "Lightweight single-container tools & reverse proxies"
+        },
+        {
+          "plan_id": "hetzner-cx32",
+          "name": "Hetzner CX32",
+          "vcpu": 4,
+          "ram_gb": 8,
+          "vram_gb": 0,
+          "nvme_gb": 80,
+          "monthly_usd": 8.49,
+          "hourly_usd": 0.014,
+          "regions": "US-East / US-West / EU",
+          "best_for": "Multi-container Postgres + Redis + App stacks"
+        },
+        {
+          "plan_id": "hetzner-cx42",
+          "name": "Hetzner CX42",
+          "vcpu": 8,
+          "ram_gb": 16,
+          "vram_gb": 0,
+          "nvme_gb": 160,
+          "monthly_usd": 19.49,
+          "hourly_usd": 0.032,
+          "regions": "US-East / US-West / EU",
+          "best_for": "Production RAG, headless browsers & multi-worker queues"
+        },
+        {
+          "plan_id": "hetzner-cx52",
+          "name": "Hetzner CX52",
+          "vcpu": 16,
+          "ram_gb": 32,
+          "vram_gb": 0,
+          "nvme_gb": 320,
+          "monthly_usd": 38.49,
+          "hourly_usd": 0.064,
+          "regions": "US-East / US-West / EU",
+          "best_for": "High-concurrency vector indexes & enterprise agent teams"
+        }
+      ]
+    },
+    {
+      "id": "hostinger",
+      "name": "Hostinger KVM VPS",
+      "category": "vps",
+      "clean_url": "https://www.hostinger.com/vps-hosting",
+      "affiliate_url": "",
+      "payout_model": "One-click Docker templates & beginner-friendly NVMe KVM",
+      "plans": [
+        {
+          "plan_id": "hostinger-kvm1",
+          "name": "Hostinger KVM 1",
+          "vcpu": 1,
+          "ram_gb": 4,
+          "vram_gb": 0,
+          "nvme_gb": 50,
+          "monthly_usd": 4.99,
+          "hourly_usd": 0.007,
+          "regions": "US / EU / Asia",
+          "best_for": "Entry-level webhook automation & light MCP servers"
+        },
+        {
+          "plan_id": "hostinger-kvm2",
+          "name": "Hostinger KVM 2",
+          "vcpu": 2,
+          "ram_gb": 8,
+          "vram_gb": 0,
+          "nvme_gb": 100,
+          "monthly_usd": 6.99,
+          "hourly_usd": 0.010,
+          "regions": "US / EU / Asia",
+          "best_for": "Small-team n8n, Open WebUI, or LiteLLM proxy"
+        },
+        {
+          "plan_id": "hostinger-kvm4",
+          "name": "Hostinger KVM 4",
+          "vcpu": 4,
+          "ram_gb": 16,
+          "vram_gb": 0,
+          "nvme_gb": 200,
+          "monthly_usd": 9.99,
+          "hourly_usd": 0.014,
+          "regions": "US / EU / Asia",
+          "best_for": "Full Dify / RAG orchestration without OOM risk"
+        },
+        {
+          "plan_id": "hostinger-kvm8",
+          "name": "Hostinger KVM 8",
+          "vcpu": 8,
+          "ram_gb": 32,
+          "vram_gb": 0,
+          "nvme_gb": 400,
+          "monthly_usd": 19.99,
+          "hourly_usd": 0.028,
+          "regions": "US / EU / Asia",
+          "best_for": "Heavy multi-agent scraping & in-memory vector search"
+        }
+      ]
+    },
+    {
+      "id": "digitalocean",
+      "name": "DigitalOcean Droplets",
+      "category": "vps",
+      "clean_url": "https://www.digitalocean.com/products/droplets",
+      "affiliate_url": "",
+      "payout_model": "Predictable US/Global developer cloud with managed backups",
+      "plans": [
+        {
+          "plan_id": "do-basic-4g",
+          "name": "DO Basic 2C/4GB",
+          "vcpu": 2,
+          "ram_gb": 4,
+          "vram_gb": 0,
+          "nvme_gb": 80,
+          "monthly_usd": 24.0,
+          "hourly_usd": 0.036,
+          "regions": "NYC / SFO / FRA / SGP",
+          "best_for": "Reliable low-ops single-service deployment"
+        },
+        {
+          "plan_id": "do-basic-8g",
+          "name": "DO Basic 4C/8GB",
+          "vcpu": 4,
+          "ram_gb": 8,
+          "vram_gb": 0,
+          "nvme_gb": 160,
+          "monthly_usd": 48.0,
+          "hourly_usd": 0.071,
+          "regions": "NYC / SFO / FRA / SGP",
+          "best_for": "Team workflow engines & production API gateways"
+        },
+        {
+          "plan_id": "do-gp-16g",
+          "name": "DO Dedicated 4C/16GB",
+          "vcpu": 4,
+          "ram_gb": 16,
+          "vram_gb": 0,
+          "nvme_gb": 50,
+          "monthly_usd": 96.0,
+          "hourly_usd": 0.143,
+          "regions": "NYC / SFO / FRA / SGP",
+          "best_for": "Dedicated CPU isolation for low-latency proxies"
+        }
+      ]
+    },
+    {
+      "id": "vultr",
+      "name": "Vultr Cloud Compute",
+      "category": "vps",
+      "clean_url": "https://www.vultr.com/products/cloud-compute/",
+      "affiliate_url": "",
+      "payout_model": "32 global data centers with high-frequency NVMe",
+      "plans": [
+        {
+          "plan_id": "vultr-4g",
+          "name": "Vultr 2C/4GB",
+          "vcpu": 2,
+          "ram_gb": 4,
+          "vram_gb": 0,
+          "nvme_gb": 80,
+          "monthly_usd": 20.0,
+          "hourly_usd": 0.030,
+          "regions": "32 Global Locations",
+          "best_for": "Edge gateways & lightweight automation"
+        },
+        {
+          "plan_id": "vultr-8g",
+          "name": "Vultr 4C/8GB",
+          "vcpu": 4,
+          "ram_gb": 8,
+          "vram_gb": 0,
+          "nvme_gb": 160,
+          "monthly_usd": 40.0,
+          "hourly_usd": 0.060,
+          "regions": "32 Global Locations",
+          "best_for": "Dockerized web UI + database deployments"
+        },
+        {
+          "plan_id": "vultr-16g",
+          "name": "Vultr 8C/16GB",
+          "vcpu": 8,
+          "ram_gb": 16,
+          "vram_gb": 0,
+          "nvme_gb": 320,
+          "monthly_usd": 80.0,
+          "hourly_usd": 0.119,
+          "regions": "32 Global Locations",
+          "best_for": "High-throughput Playwright crawlers & RAG"
+        }
+      ]
+    },
+    {
+      "id": "runpod",
+      "name": "RunPod Cloud GPU",
+      "category": "gpu",
+      "clean_url": "https://www.runpod.io/gpu-instance/pricing",
+      "affiliate_url": "",
+      "payout_model": "On-demand & serverless GPU pods for LLM serving",
+      "plans": [
+        {
+          "plan_id": "runpod-4090",
+          "name": "RunPod RTX 4090 (24GB)",
+          "vcpu": 8,
+          "ram_gb": 48,
+          "vram_gb": 24,
+          "nvme_gb": 100,
+          "monthly_usd": 289.0,
+          "hourly_usd": 0.59,
+          "regions": "US / EU Secure & Community",
+          "best_for": "7B-14B FP16 or 32B Q4 local LLM inference"
+        },
+        {
+          "plan_id": "runpod-a40",
+          "name": "RunPod A40 (48GB)",
+          "vcpu": 9,
+          "ram_gb": 48,
+          "vram_gb": 48,
+          "nvme_gb": 100,
+          "monthly_usd": 269.0,
+          "hourly_usd": 0.44,
+          "regions": "US / EU Secure Cloud",
+          "best_for": "32B FP8/AWQ & 70B Q4 single-GPU serving"
+        },
+        {
+          "plan_id": "runpod-l40s",
+          "name": "RunPod L40S (48GB)",
+          "vcpu": 16,
+          "ram_gb": 62,
+          "vram_gb": 48,
+          "nvme_gb": 150,
+          "monthly_usd": 549.0,
+          "hourly_usd": 0.86,
+          "regions": "US / EU Secure Cloud",
+          "best_for": "High-TPS vLLM FP8 inference with Ada Tensor Cores"
+        },
+        {
+          "plan_id": "runpod-h100",
+          "name": "RunPod H100 SXM (80GB)",
+          "vcpu": 24,
+          "ram_gb": 125,
+          "vram_gb": 80,
+          "nvme_gb": 250,
+          "monthly_usd": 1490.0,
+          "hourly_usd": 2.39,
+          "regions": "US / EU Secure Cloud",
+          "best_for": "70B+ high-concurrency production vLLM serving"
+        }
+      ]
+    },
+    {
+      "id": "vastai",
+      "name": "Vast.ai GPU Marketplace",
+      "category": "gpu",
+      "clean_url": "https://vast.ai/pricing",
+      "affiliate_url": "",
+      "payout_model": "Low-cost peer-to-peer GPU rentals for dev & batch jobs",
+      "plans": [
+        {
+          "plan_id": "vast-3090",
+          "name": "Vast.ai RTX 3090 (24GB)",
+          "vcpu": 8,
+          "ram_gb": 32,
+          "vram_gb": 24,
+          "nvme_gb": 80,
+          "monthly_usd": 158.0,
+          "hourly_usd": 0.22,
+          "regions": "Global Marketplace",
+          "best_for": "Budget 7B-32B quantized Ollama/vLLM testing"
+        },
+        {
+          "plan_id": "vast-4090",
+          "name": "Vast.ai RTX 4090 (24GB)",
+          "vcpu": 12,
+          "ram_gb": 64,
+          "vram_gb": 24,
+          "nvme_gb": 120,
+          "monthly_usd": 302.0,
+          "hourly_usd": 0.42,
+          "regions": "Global Marketplace",
+          "best_for": "Fast single-GPU 24GB serving & embeddings"
+        },
+        {
+          "plan_id": "vast-a100",
+          "name": "Vast.ai A100 (80GB)",
+          "vcpu": 16,
+          "ram_gb": 128,
+          "vram_gb": 80,
+          "nvme_gb": 200,
+          "monthly_usd": 856.0,
+          "hourly_usd": 1.19,
+          "regions": "Global Marketplace",
+          "best_for": "70B Q4/FP8 self-hosted models with large KV cache"
+        }
+      ]
+    }
+  ]
+}

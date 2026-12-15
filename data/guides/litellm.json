@@ -1,0 +1,124 @@
+{
+  "slug": "litellm",
+  "title": "LiteLLM Proxy Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "BerriAI/litellm",
+  "repo_url": "https://github.com/BerriAI/litellm",
+  "category": "AI Gateway",
+  "updated_at": "2026-12-15",
+  "verified_version": "v1.113.5",
+  "stars_snapshot": 65056,
+  "license": "MIT",
+  "summary": "Unified OpenAI-format AI gateway routing 100+ LLM providers with virtual API keys, per-team budget enforcement, semantic Redis caching, and 429 failover.",
+  "verdict_150w": "LiteLLM Proxy is the essential control plane when multiple internal tools (n8n, Dify, Open WebUI, coding agents) share LLM API keys and need automatic failover across providers. A stateless proxy without database logging idles around 320 MB RAM, but enabling the Admin UI, virtual key budget tracking, and spend logs requires PostgreSQL and optional Redis—bringing the safe production floor to 2 GB–4 GB RAM on a $4.59/month Hetzner or Hostinger VPS. Memory grows primarily with Uvicorn worker count (--num_workers) and large streaming SSE payload buffers rather than token volume itself. Avoid launching 8 workers on a 2 GB VPS because Prisma/FastAPI workers each allocate ~350–450 MB RSS; stick to 2 workers per 2 vCPUs and enable Redis response caching to recoup infrastructure costs automatically via cached prompt hits.",
+  "hardware_profile": {
+    "base_ram_gb": 2.0,
+    "per_10_users_ram_gb": 0.5,
+    "base_vcpu": 2,
+    "base_disk_gb": 20,
+    "requires_gpu": false,
+    "optional_local_llm": false,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 0.9,
+      "database_cache": 0.6,
+      "vector_index": 0.1,
+      "os_headroom": 0.4
+    },
+    "saas_cloud_equivalent_usd_mo": 50.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  postgres:\n    image: postgres:16-alpine\n    restart: unless-stopped\n    environment:\n      POSTGRES_DB: litellm\n      POSTGRES_USER: litellm\n      POSTGRES_PASSWORD: ${DB_PASSWORD:-litellm_pw_change_me}\n    volumes:\n      - litellm_pg:/var/lib/postgresql/data\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U litellm\"]\n      interval: 10s\n      timeout: 5s\n      retries: 5\n\n  redis:\n    image: redis:7-alpine\n    restart: unless-stopped\n    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru\n    volumes:\n      - litellm_redis:/data\n\n  litellm:\n    image: ghcr.io/berriai/litellm-database:main-v1.113.5\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:4000:4000\"\n    environment:\n      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-replace_with_master_key}\n      LITELLM_SALT_KEY: ${LITELLM_SALT_KEY:-replace_with_32_byte_salt}\n      DATABASE_URL: postgresql://litellm:${DB_PASSWORD:-litellm_pw_change_me}@postgres:5432/litellm\n      REDIS_HOST: redis\n      REDIS_PORT: 6379\n      STORE_MODEL_IN_DB: \"True\"\n    volumes:\n      - ./litellm_config.yaml:/app/config.yaml:ro\n    command: [\"--config\", \"/app/config.yaml\", \"--port\", \"4000\", \"--num_workers\", \"2\"]\n    depends_on:\n      postgres:\n        condition: service_healthy\n\nvolumes:\n  litellm_pg:\n  litellm_redis:",
+    "default_port": 4000,
+    "container_service_name": "litellm",
+    "env_vars": [
+      {
+        "name": "LITELLM_MASTER_KEY",
+        "default": "sk-replace_with_master_key",
+        "description": "Root sk-prefixed key for Admin UI login and virtual key provisioning.",
+        "required": true
+      },
+      {
+        "name": "LITELLM_SALT_KEY",
+        "default": "replace_with_32_byte_salt",
+        "description": "Immutable encryption salt for provider API keys stored in Postgres; never change post-init.",
+        "required": true
+      },
+      {
+        "name": "DB_PASSWORD",
+        "default": "litellm_pw_change_me",
+        "description": "PostgreSQL password for spend tracking and Prisma migrations.",
+        "required": true
+      },
+      {
+        "name": "STORE_MODEL_IN_DB",
+        "default": "True",
+        "description": "Allows adding and editing upstream model routes live via the Web UI.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "gateway.example.com {\n  reverse_proxy 127.0.0.1:4000 {\n    flush_interval -1\n  }\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Create litellm_config.yaml and generate immutable salt key",
+      "description": "Define initial model fallback groups and lock in LITELLM_SALT_KEY before running first database migration.",
+      "commands": "mkdir -p ~/stacks/litellm && cd ~/stacks/litellm\ncat <<EOF > litellm_config.yaml\nmodel_list:\n  - model_name: fast-chat\n    litellm_params:\n      model: openrouter/deepseek/deepseek-v4.1-flash-1214\n      api_key: os.environ/OPENROUTER_API_KEY\nlitellm_settings:\n  cache: true\n  cache_params:\n    type: redis\n    host: redis\n    port: 6379\nEOF\necho \"LITELLM_MASTER_KEY=sk-$(openssl rand -hex 20)\" > .env\necho \"LITELLM_SALT_KEY=$(openssl rand -hex 24)\" >> .env\necho \"DB_PASSWORD=$(openssl rand -hex 16)\" >> .env"
+    },
+    {
+      "step_title": "2. Start Postgres, Redis, and LiteLLM database image",
+      "description": "Use the litellm-database image tag so Prisma schema generation succeeds automatically on startup.",
+      "commands": "docker compose up -d\ndocker compose logs -f litellm --tail=50"
+    },
+    {
+      "step_title": "3. Test virtual key creation and /health/liveliness",
+      "description": "Verify proxy readiness and issue a scoped virtual key rather than distributing the master key.",
+      "commands": "curl -fsS http://127.0.0.1:4000/health/liveliness\ncurl -s http://127.0.0.1:4000/v1/models -H \"Authorization: Bearer $(grep LITELLM_MASTER_KEY .env | cut -d= -f2)\""
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "PrismaClientInitializationError / Can't decrypt stored API keys after restart",
+      "cause": "LITELLM_SALT_KEY changed between container restarts or was left unset, invalidating encrypted credentials in Postgres.",
+      "fix_commands": "# Pin LITELLM_SALT_KEY permanently in .env and back up .env alongside Postgres dumps:\ngrep LITELLM_SALT_KEY .env"
+    },
+    {
+      "error_signature": "Database connection pool exhausted (P2024 Timed out fetching a new connection)",
+      "cause": "Running excessive --num_workers multiplies Prisma connection pools past Postgres default max_connections=100.",
+      "fix_commands": "# Cap --num_workers 2 on 2-4 vCPU hosts or raise Postgres max_connections=200."
+    },
+    {
+      "error_signature": "Memory growth across 40+ tool definitions or long context streaming",
+      "cause": "Storing uncompressed request/response audit logs in Postgres + in-memory response buffers on high worker counts.",
+      "fix_commands": "# Set disable_spend_logs: false with retention cleanup and cap Redis maxmemory 256mb."
+    },
+    {
+      "error_signature": "HTTP 429 rate limits still failing without automatic fallback",
+      "cause": "Fallback model aliases differ or router num_retries / cooldown_time were omitted from litellm_settings.",
+      "fix_commands": "# Add router_settings: {num_retries: 2, allowed_fails: 3, cooldown_time: 60} to litellm_config.yaml."
+    }
+  ],
+  "architecture_notes": "LiteLLM Proxy operates as an async FastAPI/Uvicorn reverse proxy with a Rust-accelerated token counter and optional Prisma/PostgreSQL persistence layer. In pure YAML stateless mode, memory footprint remains near 320 MB and latency overhead stays below 8 ms per request. Enabling virtual API keys, per-project budget caps, and Admin UI management adds Prisma query overhead plus async spend-log batching.\n\nEach Uvicorn worker process imports the full provider SDK registry (~350 MB RSS), so worker count directly dictates base RAM requirements: 2 workers need ~1.0 GB for LiteLLM plus ~0.6 GB for PostgreSQL and Redis. Setting Redis eviction policy to allkeys-lru with a 256 MB cap prevents Redis from starving the application container during heavy repeated prompt caching.",
+  "faqs": [
+    {
+      "question": "How much latency does LiteLLM Proxy add to LLM API requests?",
+      "answer": "On a co-located 2 vCPU VPS with local Redis and Postgres, routing overhead averages 5–15 ms per request—negligible relative to 300–1,500 ms upstream model TTFT."
+    },
+    {
+      "question": "Can I run LiteLLM Proxy without PostgreSQL?",
+      "answer": "Yes. Remove DATABASE_URL and use the lightweight non-database image with a static litellm_config.yaml, dropping total RAM usage below 512 MB. You only lose Admin UI editing and virtual-key spend tracking."
+    },
+    {
+      "question": "How many requests per second can a 2 GB / 2 vCPU LiteLLM node handle?",
+      "answer": "Two async Uvicorn workers handle roughly 80–150 concurrent streaming SSE connections comfortably before CPU serialization on JSON/token accounting becomes noticeable."
+    },
+    {
+      "question": "How do I connect LiteLLM to local Ollama or vLLM servers?",
+      "answer": "Add an entry in litellm_config.yaml with model: openai/qwen2.5:14b and api_base: http://host.docker.internal:11434/v1 so all apps share one unified gateway endpoint."
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "site_name": "SelfHostCalc",
+  "site_tagline": "Hardware Sizing, VRAM Calculators & Live LLM TCO Benchmarks",
+  "site_url": "https://super-cz.github.io/selfhost-ai-calc",
+  "base_path": "/selfhost-ai-calc",
+  "repo": "Super-cz/selfhost-ai-calc",
+  "branch": "main",
+  "launch_date": "2026-12-15",
+  "sprint_days": 18,
+  "sprint_daily_tasks": 3,
+  "cruise_daily_tasks": 2,
+  "indexnow_key": "9b4e7c2a1d8f4036b5e2c9a71f4d830e",
+  "author": {
+    "name": "Super-cz",
+    "role": "Systems & Automation Maintainer",
+    "github_url": "https://github.com/Super-cz",
+    "avatar_url": "https://github.com/Super-cz.png",
+    "bio": "Maintainer of open-source self-hosting infrastructure profiles, reproducible Docker Compose templates, and daily US-node LLM API latency benchmarks."
+  },
+  "categories": [
+    "Workflow Automation",
+    "AI Agents",
+    "LLM Inference",
+    "AI Gateway",
+    "RAG & Vector DB",
+    "MCP Servers"
+  ]
+}

@@ -1,0 +1,124 @@
+{
+  "slug": "ollama",
+  "title": "Ollama Self-Hosting Guide & GPU VRAM Calculator (2026)",
+  "repo_full_name": "ollama/ollama",
+  "repo_url": "https://github.com/ollama/ollama",
+  "category": "LLM Inference",
+  "updated_at": "2026-12-15",
+  "verified_version": "v0.40.22",
+  "stars_snapshot": 190202,
+  "license": "MIT",
+  "summary": "Lightweight Go + llama.cpp local LLM runner exposing an OpenAI-compatible REST API with automatic GPU VRAM layer offloading and GGUF quantization.",
+  "verdict_150w": "Ollama is the simplest way to expose local open-weight LLMs (Qwen, DeepSeek, Llama, Gemma) over an OpenAI-compatible HTTP endpoint, idling below 150 MB RAM until a model is loaded. Because Ollama dynamically loads weights into GPU VRAM first and spills remaining layers onto system RAM, sizing mistakes don't usually crash—instead, token generation collapses from 55 tok/s to an unusable 2 tok/s over PCIe/CPU fallback. Budget 6–8 GB VRAM for 7B–8B Q4 models, 24 GB VRAM (RTX 3090/4090) for 32B Q4 coding/reasoning models with comfortable context windows, and 48 GB VRAM (A40/L40S) for 70B Q4 weights. Remember that Ollama handles 1–4 concurrent streams well, whereas multi-user production APIs with >10 simultaneous requests should switch to vLLM continuous batching.",
+  "hardware_profile": {
+    "base_ram_gb": 16.0,
+    "per_10_users_ram_gb": 4.0,
+    "base_vcpu": 4,
+    "base_disk_gb": 60,
+    "requires_gpu": true,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 8.0,
+      "database_cache": 2.0,
+      "vector_index": 0.0,
+      "os_headroom": 6.0
+    },
+    "saas_cloud_equivalent_usd_mo": 120.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  ollama:\n    image: ollama/ollama:0.40.22\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:11434:11434\"\n    environment:\n      OLLAMA_HOST: \"0.0.0.0:11434\"\n      OLLAMA_NUM_PARALLEL: \"4\"\n      OLLAMA_MAX_LOADED_MODELS: \"2\"\n      OLLAMA_FLASH_ATTENTION: \"1\"\n      OLLAMA_KV_CACHE_TYPE: \"q8_0\"\n      OLLAMA_KEEP_ALIVE: \"15m\"\n    volumes:\n      - ollama_models:/root/.ollama\n    deploy:\n      resources:\n        reservations:\n          devices:\n            - driver: nvidia\n              count: all\n              capabilities: [gpu]\n\nvolumes:\n  ollama_models:",
+    "default_port": 11434,
+    "container_service_name": "ollama",
+    "env_vars": [
+      {
+        "name": "OLLAMA_NUM_PARALLEL",
+        "default": "4",
+        "description": "Concurrent request slots allocated per loaded model; scales KV cache VRAM usage linearly.",
+        "required": false
+      },
+      {
+        "name": "OLLAMA_FLASH_ATTENTION",
+        "default": "1",
+        "description": "Enables FlashAttention to lower VRAM overhead on long context windows.",
+        "required": false
+      },
+      {
+        "name": "OLLAMA_KV_CACHE_TYPE",
+        "default": "q8_0",
+        "description": "Quantizes KV cache to 8-bit, cutting context memory usage nearly in half.",
+        "required": false
+      },
+      {
+        "name": "OLLAMA_KEEP_ALIVE",
+        "default": "15m",
+        "description": "Duration inactive model weights stay pinned in GPU VRAM before unloading.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "llm.example.com {\n  @authorized header Authorization \"Bearer replace_with_strong_gateway_token\"\n  handle @authorized {\n    reverse_proxy 127.0.0.1:11434\n  }\n  respond 401\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Verify NVIDIA Container Toolkit on host",
+      "description": "Confirm Docker can pass CUDA devices directly into containers before starting Ollama.",
+      "commands": "nvidia-smi\ndocker run --rm --gpus all nvidia/cuda:12.4.1-base-ubuntu22.04 nvidia-smi"
+    },
+    {
+      "step_title": "2. Start Ollama Compose service and pull quantized weights",
+      "description": "Launch the server and pull a Q4_K_M model sized to your GPU VRAM budget.",
+      "commands": "docker compose up -d\ndocker compose exec ollama ollama pull qwen2.5:14b\ndocker compose exec ollama ollama ps"
+    },
+    {
+      "step_title": "3. Test OpenAI-compatible inference endpoint",
+      "description": "Verify full GPU offload (`100% GPU` in `ollama ps`) and measure streaming completion output.",
+      "commands": "curl http://127.0.0.1:11434/v1/chat/completions \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"model\":\"qwen2.5:14b\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply OK\"}]}'"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "ollama ps shows 65%/35% CPU/GPU split and tokens/sec drops below 4 tok/s",
+      "cause": "Model weights plus OLLAMA_NUM_PARALLEL KV cache exceeded GPU VRAM, forcing partial layer offload over system RAM.",
+      "fix_commands": "# Enable FlashAttention + q8_0 KV cache and lower OLLAMA_NUM_PARALLEL to 2:\ndocker compose exec ollama ollama ps\n# Or select a smaller Q4_K_M quantization / smaller context window (num_ctx: 8192)."
+    },
+    {
+      "error_signature": "Error: could not select device driver \"nvidia\" with capabilities: [[gpu]]",
+      "cause": "Host lacks nvidia-container-toolkit or Docker daemon.json has not registered the nvidia runtime.",
+      "fix_commands": "sudo nvidia-ctk runtime configure --runtime=docker\nsudo systemctl restart docker"
+    },
+    {
+      "error_signature": "Warning: unauthenticated Ollama endpoint exposed on 0.0.0.0:11434",
+      "cause": "Ollama has no built-in API key authentication; binding port 11434 to public interfaces allows anyone to consume GPU cycles.",
+      "fix_commands": "# Always bind 127.0.0.1:11434:11434 and enforce Bearer Auth in Caddy or place behind LiteLLM."
+    },
+    {
+      "error_signature": "pull model manifest: dial tcp: i/o timeout or disk full in /root/.ollama",
+      "cause": "Large 32B–70B GGUF weights (20–42 GB per file) exhaust small 40 GB cloud root disks.",
+      "fix_commands": "df -h /var/lib/docker\ndocker compose exec ollama ollama rm unused_model:tag"
+    }
+  ],
+  "architecture_notes": "Ollama wraps llama.cpp inside a Go daemon that manages model downloads, automatic quantization layer partitioning, and request queuing. At rest, the Go server occupies under 150 MB RAM. As soon as the first prompt hits /api/generate or /v1/chat/completions, Ollama maps the GGUF file into host page cache before uploading tensor layers onto available CUDA/ROCm GPUs. Consequently, host system RAM should equal at least 1.2x the size of the largest model file you load concurrently—otherwise mmap page-thrashing stalls cold model switches.\n\nSetting OLLAMA_NUM_PARALLEL=4 multiplies KV cache allocation by 4x even when only one user is chatting. On a 24 GB RTX 4090, running a 32B Q4 model (~19 GB weights) with OLLAMA_NUM_PARALLEL=4 and 32K context silently spills onto CPU RAM unless OLLAMA_FLASH_ATTENTION=1 and OLLAMA_KV_CACHE_TYPE=q8_0 are active. Keeping parallel slots at 2–4 and pinning frequently accessed models via OLLAMA_KEEP_ALIVE delivers crisp sub-second first-token latency.",
+  "faqs": [
+    {
+      "question": "Can I run Ollama without a GPU on a standard CPU VPS?",
+      "answer": "Technically yes, using CPU RAM, but speeds are slow: a 7B Q4 model runs around 5–10 tokens/sec on an 8-vCPU host and saturates 100% CPU. For production responsiveness, rent an on-demand GPU instance (RTX 3090/4090 or A40) or call serverless APIs."
+    },
+    {
+      "question": "How much VRAM do I actually need for a 32B model in Ollama?",
+      "answer": "At Q4_K_M quantization, 32B weights occupy ~19.5 GB. Adding CUDA runtime overhead and an 8K–16K KV cache brings real-world minimum VRAM to 22–24 GB—making a single 24 GB RTX 3090 or RTX 4090 the exact sweet spot."
+    },
+    {
+      "question": "Does Ollama have built-in API key authentication?",
+      "answer": "No. Never bind Ollama directly to 0.0.0.0 on a public VPS. Always bind 127.0.0.1:11434 and front it with Caddy, Nginx, or LiteLLM proxy for Bearer token verification."
+    },
+    {
+      "question": "Ollama vs vLLM: when should I upgrade?",
+      "answer": "Stay on Ollama for personal workstations, internal developer tools, and <5 concurrent users. Move to vLLM once you serve >10 simultaneous users, need PagedAttention continuous batching, or require FP8/AWQ high-throughput serving."
+    }
+  ]
+}

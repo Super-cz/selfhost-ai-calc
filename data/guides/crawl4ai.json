@@ -1,0 +1,118 @@
+{
+  "slug": "crawl4ai",
+  "title": "Crawl4AI Self-Hosting Guide & Headless Browser RAM Calculator (2026)",
+  "repo_full_name": "unclecode/crawl4ai",
+  "repo_url": "https://github.com/unclecode/crawl4ai",
+  "category": "MCP Servers",
+  "updated_at": "2026-12-15",
+  "verified_version": "v0.9.6",
+  "stars_snapshot": 89023,
+  "license": "Apache-2.0",
+  "summary": "Open-source Playwright/Chromium web crawler, markdown extractor, and MCP-ready scraping API built to feed AI agents clean structured context.",
+  "verdict_150w": "Crawl4AI replaces paid $19–$99/month scraping APIs (Firecrawl/Jina) when self-hosted for AI agents and MCP pipelines, but its memory profile is driven by Chromium browser processes rather than Python code. Each active Playwright browser context consumes 350–600 MB RAM depending on JavaScript bundle weight, meaning a 1 GB or 2 GB VPS crashes immediately with Tab Crashed / /dev/shm errors under concurrent scrapes. Provision a 4 GB RAM / 2 vCPU minimum for 1–3 concurrent pages (and 8 GB RAM / 4 vCPU for parallel deep crawls), paired with shm_size: 1gb in Docker Compose. Combined with DeepSeek or Qwen Flash extraction models, self-hosting Crawl4AI on a $4.99–$6.99/month VPS slashes agent ingestion bills by over 80%.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 2.4,
+    "base_vcpu": 2,
+    "base_disk_gb": 25,
+    "requires_gpu": false,
+    "optional_local_llm": false,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 2.5,
+      "database_cache": 0.6,
+      "vector_index": 0.2,
+      "os_headroom": 0.7
+    },
+    "saas_cloud_equivalent_usd_mo": 49.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  crawl4ai:\n    image: unclecode/crawl4ai:0.9.6\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:11235:11235\"\n    shm_size: \"1gb\"\n    environment:\n      CRAWL4AI_API_TOKEN: ${CRAWL4AI_API_TOKEN:-replace_with_api_token}\n      CRAWL4AI_ALLOW_DEEP_CRAWL: \"false\"\n      MAX_CONCURRENT_TASKS: \"3\"\n      OPENAI_API_KEY: ${OPENAI_API_KEY:-}\n    volumes:\n      - crawl4ai_cache:/home/appuser/.crawl4ai\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-fsS\", \"http://127.0.0.1:11235/health\"]\n      interval: 15s\n      timeout: 5s\n      retries: 5\n\nvolumes:\n  crawl4ai_cache:",
+    "default_port": 11235,
+    "container_service_name": "crawl4ai",
+    "env_vars": [
+      {
+        "name": "CRAWL4AI_API_TOKEN",
+        "default": "replace_with_api_token",
+        "description": "Bearer token securing the FastAPI /crawl and /mcp endpoints.",
+        "required": true
+      },
+      {
+        "name": "MAX_CONCURRENT_TASKS",
+        "default": "3",
+        "description": "Caps simultaneous Chromium pages to prevent RAM exhaustion (~450 MB per tab).",
+        "required": false
+      },
+      {
+        "name": "CRAWL4AI_ALLOW_DEEP_CRAWL",
+        "default": "false",
+        "description": "Safety guard preventing runaway recursive site crawls unless explicitly enabled.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "crawl.example.com {\n  reverse_proxy 127.0.0.1:11235\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Configure API authentication and Chromium concurrency cap",
+      "description": "Ensure shm_size is at least 1gb so Chromium renderer processes never crash due to Docker's tiny 64MB default /dev/shm.",
+      "commands": "mkdir -p ~/stacks/crawl4ai && cd ~/stacks/crawl4ai\necho \"CRAWL4AI_API_TOKEN=$(openssl rand -hex 24)\" > .env"
+    },
+    {
+      "step_title": "2. Start Crawl4AI container and check Gunicorn worker health",
+      "description": "Verify the Chromium binary launches cleanly inside the container without missing shared libraries.",
+      "commands": "docker compose up -d\ndocker compose logs -f crawl4ai --tail=40\ncurl -fsS http://127.0.0.1:11235/health"
+    },
+    {
+      "step_title": "3. Run authenticated test extraction to Markdown",
+      "description": "Confirm Playwright renders a live page and returns clean LLM-ready Markdown.",
+      "commands": "source .env\ncurl -X POST http://127.0.0.1:11235/crawl \\\n  -H \"Authorization: Bearer $CRAWL4AI_API_TOKEN\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"urls\":[\"https://example.com\"]}'"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "TargetClosedError: Target page, context or browser has been closed (SIGBUS /dev/shm)",
+      "cause": "Docker defaults /dev/shm to 64 MB, crashing headless Chromium renderer tabs on modern JS-heavy pages.",
+      "fix_commands": "# Verify shm_size: \"1gb\" is present in docker-compose.yml and restart:\ndocker compose exec crawl4ai df -h /dev/shm"
+    },
+    {
+      "error_signature": "Zombie chromium processes accumulating RAM over 48 hours",
+      "cause": "Timed-out crawls or unhandled client disconnects leave orphaned headless browser child processes alive.",
+      "fix_commands": "# Enable init: true in compose or recycle browser pool cleanly, and monitor process tree:\ndocker compose exec crawl4ai ps aux | grep -i chrom"
+    },
+    {
+      "error_signature": "Timeout 30000ms exceeded waiting for networkidle on SPA pages",
+      "cause": "Analytics trackers and WebSockets keep pages busy indefinitely when wait_until=networkidle is used.",
+      "fix_commands": "# Pass wait_until=\"domcontentloaded\" and css_selector hints in /crawl payload instead of networkidle."
+    },
+    {
+      "error_signature": "401 Unauthorized when connecting n8n or MCP client to /crawl",
+      "cause": "CRAWL4AI_API_TOKEN is configured but client omitted Authorization: Bearer <token> header.",
+      "fix_commands": "# Verify token header matches .env CRAWL4AI_API_TOKEN."
+    }
+  ],
+  "architecture_notes": "Crawl4AI runs an async FastAPI/Gunicorn orchestration layer managing pooled Playwright Chromium instances alongside deterministic HTML-to-Markdown heuristics (BM25 relevance pruning, fit-markdown stripping, link deduplication, and optional LLM structured schema extraction). While the Python FastAPI supervisor itself occupies under 250 MB RAM, each warmed headless Chromium binary consumes ~450–550 MB base memory plus 250–500 MB per active rendering tab when evaluating client-side React, Vue, or Next.js hydration bundles.\n\nSetting MAX_CONCURRENT_TASKS=3 keeps peak working memory bounded around 2.5–3.2 GB on a 4 GB KVM VPS, leaving safe OS headroom so the kernel OOM killer never terminates active scrapes. Mounting shm_size: \"1gb\" is non-negotiable for production stability: Docker's 64 MB /dev/shm default causes immediate renderer bus crashes on media-rich pages or PDF previews. For hardened security isolation on multi-tenant servers, upstream Crawl4AI recommends dropping Linux capabilities (cap_drop: [ALL]), enabling read-only root filesystems with tmpfs mounts for /tmp and Redis scratch space, and restricting port 11235 to 127.0.0.1 behind Bearer token authentication so external abusers cannot hijack your VPS IP address for unauthorized scraping.",
+  "faqs": [
+    {
+      "question": "Why does Crawl4AI need 4 GB RAM if it is just a Python API?",
+      "answer": "Under the hood it launches full headless Chromium via Playwright to execute JavaScript SPAs, intercept network XHR payloads, and render dynamic DOM trees. Each browser tab needs 300–550 MB RAM plus shared memory (/dev/shm)."
+    },
+    {
+      "question": "Can I connect Crawl4AI to n8n, Dify, or Claude via MCP?",
+      "answer": "Yes. Crawl4AI v0.9+ exposes clean REST (/crawl) and SSE/MCP endpoints on port 11235, letting n8n HTTP nodes, Dify custom tools, or Claude/Cursor MCP clients pull token-trimmed Markdown directly with Bearer authentication."
+    },
+    {
+      "question": "Does Crawl4AI require a GPU for LLM extraction?",
+      "answer": "No. Html-to-Markdown extraction, BM25 content pruning, and CSS/XPath parsing run purely on CPU, while optional JSON schema extraction delegates cleanly to remote OpenRouter, DeepSeek, or OpenAI endpoints."
+    },
+    {
+      "question": "How much does self-hosting Crawl4AI save vs Firecrawl Cloud?",
+      "answer": "Paid scraping APIs typically bill $49–$199/month for high-page quotas and concurrent browser sessions. A $4.99/month 4 GB KVM VPS can scrape tens of thousands of dynamic pages monthly with zero per-page surcharge."
+    }
+  ]
+}

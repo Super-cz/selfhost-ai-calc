@@ -1,0 +1,8 @@
+dist/
+__pycache__/
+*.pyc
+.DS_Store
+*.env
+.env
+smtp.env
+wb_*.json

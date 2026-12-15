@@ -1,0 +1,124 @@
+{
+  "slug": "vllm",
+  "title": "vLLM Self-Hosting Guide & Production GPU VRAM Calculator (2026)",
+  "repo_full_name": "vllm-project/vllm",
+  "repo_url": "https://github.com/vllm-project/vllm",
+  "category": "LLM Inference",
+  "updated_at": "2026-12-15",
+  "verified_version": "v0.35.0",
+  "stars_snapshot": 98851,
+  "license": "Apache-2.0",
+  "summary": "High-throughput CUDA inference engine using PagedAttention and continuous batching to serve OpenAI-compatible LLM endpoints under heavy multi-user concurrency.",
+  "verdict_150w": "vLLM is the production standard whenever an AI backend crosses 10+ concurrent requests or requires predictable tail latency under load. Unlike Ollama's GGUF runner, vLLM pre-allocates 90% of GPU VRAM at boot (controlled via --gpu-memory-utilization) for PagedAttention KV-cache blocks, unlocking 5x–15x higher tokens-per-second throughput during batched traffic. However, vLLM is unforgiving on undersized hosts: a 24 GB GPU cannot run unquantized 14B FP16 weights alongside a long 32K context window, and HuggingFace weight loading spikes system RAM above 32 GB during tensor conversion. Use AWQ or FP8 quantization on 24 GB–48 GB GPUs (RunPod A40 / L40S) and only self-host vLLM when monthly cloud API spend exceeds ~$250/month or compliance mandates private VPC inference.",
+  "hardware_profile": {
+    "base_ram_gb": 32.0,
+    "per_10_users_ram_gb": 6.0,
+    "base_vcpu": 8,
+    "base_disk_gb": 100,
+    "requires_gpu": true,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 8,
+      "14b_q4": 16,
+      "32b_q4": 24,
+      "70b_q4": 48
+    },
+    "memory_breakdown_gb": {
+      "app_core": 18.0,
+      "database_cache": 4.0,
+      "vector_index": 0.0,
+      "os_headroom": 10.0
+    },
+    "saas_cloud_equivalent_usd_mo": 320.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  vllm:\n    image: vllm/vllm-openai:v0.35.0\n    restart: unless-stopped\n    ipc: host\n    ports:\n      - \"127.0.0.1:8000:8000\"\n    environment:\n      HF_TOKEN: ${HF_TOKEN:-}\n      VLLM_API_KEY: ${VLLM_API_KEY:-replace_with_strong_vllm_key}\n    volumes:\n      - hf_cache:/root/.cache/huggingface\n    command: >\n      --model Qwen/Qwen2.5-14B-Instruct-AWQ\n      --quantization awq\n      --gpu-memory-utilization 0.90\n      --max-model-len 16384\n      --enable-prefix-caching\n    deploy:\n      resources:\n        reservations:\n          devices:\n            - driver: nvidia\n              count: all\n              capabilities: [gpu]\n\nvolumes:\n  hf_cache:",
+    "default_port": 8000,
+    "container_service_name": "vllm",
+    "env_vars": [
+      {
+        "name": "VLLM_API_KEY",
+        "default": "replace_with_strong_vllm_key",
+        "description": "Required Bearer token protecting the OpenAI-compatible /v1 endpoints.",
+        "required": true
+      },
+      {
+        "name": "HF_TOKEN",
+        "default": "",
+        "description": "HuggingFace read token needed when downloading gated Llama or Gemma checkpoints.",
+        "required": false
+      },
+      {
+        "name": "VLLM_GPU_MEMORY_UTILIZATION",
+        "default": "0.90",
+        "description": "Fraction of total GPU VRAM reserved at startup for weights plus PagedAttention KV cache.",
+        "required": false
+      },
+      {
+        "name": "MAX_MODEL_LEN",
+        "default": "16384",
+        "description": "Upper context limit; lowering this prevents KV cache allocation failure on 24GB GPUs.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "vllm.example.com {\n  reverse_proxy 127.0.0.1:8000 {\n    flush_interval -1\n  }\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Validate GPU compute capability and shared memory",
+      "description": "Ensure NVIDIA driver >= 535, Docker GPU passthrough works, and ipc: host is configured for PyTorch NCCL/tensor memory.",
+      "commands": "nvidia-smi --query-gpu=name,memory.total,compute_cap --format=csv\nmkdir -p ~/stacks/vllm && cd ~/stacks/vllm"
+    },
+    {
+      "step_title": "2. Configure Bearer key and launch vLLM OpenAI container",
+      "description": "Initial startup downloads Safetensors shards into hf_cache and runs CUDA graph capture (takes 60–180 seconds).",
+      "commands": "echo \"VLLM_API_KEY=$(openssl rand -hex 24)\" > .env\ndocker compose up -d\ndocker compose logs -f vllm"
+    },
+    {
+      "step_title": "3. Verify /v1/models and prefix-cached completion latency",
+      "description": "Confirm the model ID is registered and responds with authenticated Bearer headers.",
+      "commands": "source .env\ncurl -s http://127.0.0.1:8000/v1/models -H \"Authorization: Bearer $VLLM_API_KEY\""
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "ValueError: The model's max seq len (131072) is larger than the maximum number of tokens that can be stored in KV cache",
+      "cause": "vLLM attempts to allocate KV cache buffers for the model's full native context length (e.g., 128K), overflowing 24 GB VRAM.",
+      "fix_commands": "# Pass --max-model-len 16384 (or 32768) in command flags to cap KV cache reservation:\ndocker compose up -d --force-recreate vllm"
+    },
+    {
+      "error_signature": "torch.cuda.OutOfMemoryError: CUDA out of memory during CUDA graph capture",
+      "cause": "Another container/desktop compositor holds GPU VRAM, or --gpu-memory-utilization 0.90 left insufficient CUDA workspace.",
+      "fix_commands": "# Lower --gpu-memory-utilization to 0.85 or add --enforce-eager while testing:\nnvidia-smi"
+    },
+    {
+      "error_signature": "RuntimeError: NCCL error / shared memory Bus error (SIGBUS) with tensor-parallel-size > 1",
+      "cause": "Default Docker /dev/shm size of 64 MB starves PyTorch multi-GPU communication buffers.",
+      "fix_commands": "# Verify ipc: host or shm_size: 16g is set in docker-compose.yml under the vllm service."
+    },
+    {
+      "error_signature": "401 Client Error: Unauthorized when fetching gated HuggingFace repo",
+      "cause": "HF_TOKEN is blank or the user account has not accepted the model license agreement on HuggingFace.",
+      "fix_commands": "# Populate HF_TOKEN in .env after accepting weights license, then run:\ndocker compose up -d --force-recreate vllm"
+    }
+  ],
+  "architecture_notes": "vLLM achieves superior concurrent throughput through PagedAttention: instead of allocating contiguous memory per conversation, it slices GPU VRAM into fixed-size KV blocks and schedules incoming requests continuously at each token iteration. Because --gpu-memory-utilization defaults to 0.90, vLLM reserves nearly all free VRAM upfront; monitoring nvidia-smi will immediately show 90% VRAM allocated even with zero active traffic, which is expected behavior rather than a memory leak.\n\nEnabling --enable-prefix-caching gives substantial speedups for agentic loops and RAG workloads sharing long static system prompts, because KV blocks for the system prefix are computed once and reused across requests. Host RAM sizing matters during startup: loading sharded Safetensors checkpoints and compiling CUDA graphs can briefly peak host memory at 1.5x the weight size, so always pair a 24 GB–48 GB GPU pod with at least 32–48 GB system RAM and 100 GB fast NVMe disk.",
+  "faqs": [
+    {
+      "question": "Why does vLLM fail to start on a 24 GB GPU for a 7B or 8B FP16 model at 128K context?",
+      "answer": "Even though 8B FP16 weights take only ~16 GB, reserving a 128K KV cache exceeds the remaining 8 GB. Adding --max-model-len 16384 or --kv-cache-dtype fp8 resolves startup immediately."
+    },
+    {
+      "question": "How many concurrent users can one RTX 4090 or A40 running vLLM support?",
+      "answer": "With AWQ 4-bit or FP8 weights on a 48 GB A40, continuous batching comfortably sustains 20–50 active requests simultaneously at interactive reading speeds (>30 tok/s per stream)."
+    },
+    {
+      "question": "Does vLLM support GGUF files like Ollama?",
+      "answer": "While experimental GGUF support exists, vLLM performs significantly faster with Safetensors FP8, AWQ, or GPTQ checkpoints directly from HuggingFace."
+    },
+    {
+      "question": "When is self-hosting vLLM cheaper than calling OpenRouter or DeepSeek APIs?",
+      "answer": "At current 2026 API rates (~$0.05–$0.30/1M tokens for open-weight models), APIs remain cheaper below ~500M–800M tokens/month. Self-hosted vLLM wins above $250/month spend or whenever data privacy requires dedicated VPC GPUs."
+    }
+  ]
+}
