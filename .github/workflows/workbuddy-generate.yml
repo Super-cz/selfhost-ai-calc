@@ -1,0 +1,70 @@
+name: WorkBuddy Automated Guide Generator
+
+on:
+  schedule:
+    - cron: '0 2,8,14 * * *'
+  workflow_dispatch:
+    inputs:
+      tasks_to_run:
+        description: 'Number of queued tasks to generate in this run'
+        required: false
+        default: '1'
+        type: choice
+        options:
+          - '1'
+          - '2'
+          - '3'
+      model:
+        description: 'WorkBuddy / CodeBuddy model tier or ID (default: deep-model)'
+        required: false
+        default: 'deep-model'
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workbuddy-generate
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install @tencent-ai/codebuddy-code CLI
+        run: |
+          npm install -g @tencent-ai/codebuddy-code
+          codebuddy --version
+
+      - name: Run headless WorkBuddy credit-powered guide generation
+        env:
+          GITHUB_PAT: ${{ secrets.SELFHOST_PAT }}
+          CODEBUDDY_AUTH_TOKEN: ${{ secrets.CODEBUDDY_AUTH_TOKEN }}
+          CODEBUDDY_API_KEY: ${{ secrets.CODEBUDDY_API_KEY }}
+          CODEBUDDY_INTERNET_ENVIRONMENT: internal
+          CODEBUDDY_MODEL: ${{ inputs.model || 'deep-model' }}
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          SMTP_TO: ${{ secrets.SMTP_TO }}
+        run: |
+          COUNT="${{ inputs.tasks_to_run || '1' }}"
+          for i in $(seq 1 "$COUNT"); do
+            echo "=== WorkBuddy Scheduled Task Slot $i / $COUNT ==="
+            python3 scripts/run_workbuddy_ci.py --repo Super-cz/selfhost-ai-calc
+          done

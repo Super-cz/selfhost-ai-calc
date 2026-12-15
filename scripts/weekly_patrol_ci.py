@@ -115,7 +115,7 @@ def gather_report() -> dict[str, Any]:
     if failed_runs > 0:
         alerts.append(f"⚠️ Actions 运行失败提醒：近 10 次工作流中有 {failed_runs} 次失败。")
     if recent_7d_commits == 0:
-        alerts.append("⚠️ WorkBuddy 断更提醒：过去 7 天无新页面提交，请检查 WorkBuddy 云电脑定时任务或 PAT。")
+        alerts.append("⚠️ WorkBuddy 断更提醒：过去 7 天无新页面提交，请检查 GitHub Actions 中的 WorkBuddy Automated Guide Generator 工作流及授权 Token 状态。")
     if stars >= 25 or total_guides >= 60 or (isinstance(views_14d, int) and views_14d >= 300):
         alerts.append("🎯 里程碑达标提醒：站点内容/热度已达标，可申请海外联盟推广链接填入 config/affiliates.json 开启变现！")
 
