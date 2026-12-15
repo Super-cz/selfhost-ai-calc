@@ -1,0 +1,206 @@
+{
+  "slug": "skillhub",
+  "title": "SkillHub Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "iflytek/skillhub",
+  "repo_url": "https://github.com/iflytek/skillhub",
+  "category": "AI Agents",
+  "updated_at": "2026-12-15",
+  "verified_version": "v0.2.31",
+  "stars_snapshot": 5567,
+  "license": "Apache-2.0",
+  "summary": "SkillHub v0.2.31 is an Apache-2.0 agent skill registry built on a Java 21 Spring Boot control plane, a React 19 web bundle, a Python skill-scanner, PostgreSQL 16, Redis 7, and S3-compatible object storage. This guide sizes the real release Compose topology, hardens its published ports, and documents the JVM, persistence, and scan-queue failure modes that determine production RAM.",
+  "verdict_150w": "SkillHub v0.2.31 is not one binary: a Java 21 Spring Boot server on 8080, a React 19 nginx web bundle, a Python skill-scanner on 8000, PostgreSQL 16, Redis 7 with AOF, and an S3-compatible store make six long-running processes plus a storage-permissions init container. Budget 8 GB RAM, 4 vCPU, and 60 GB SSD as the real floor, 16 GB for busy multi-namespace registries; a 2 GB VPS OOMs during Spring context startup or the first 105 MiB archive scan. Self-host it when proprietary skills, RBAC, promotion reviews, and audit logs must stay inside your network boundary and you already operate Postgres backups and TLS termination. Choose a hosted registry for a handful of public skills instead of maintaining three ghcr.io images, a JVM, and object-store credentials. The sharpest trade-off is version skew rather than CPU or GPU cost: runtime.sh cross-checks the # skillhub-bundle-version: marker in compose.release.yml, the copy in .env.release.example, and a pinned --version, so SKILLHUB_VERSION=latest beside a mismatched manifest refuses to boot. Take the compose manifest and the env template from the same tag, pin v0.2.31 in .env.release, budget about 89 USD monthly for managed equivalents, and never expose 5432, 6379, 8000, 9000, or 9001 beyond loopback.",
+  "hardware_profile": {
+    "base_ram_gb": 8.0,
+    "per_10_users_ram_gb": 0.75,
+    "base_vcpu": 4,
+    "base_disk_gb": 60,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 3.6,
+      "database_cache": 2.0,
+      "vector_index": 0.8,
+      "os_headroom": 1.6
+    },
+    "saas_cloud_equivalent_usd_mo": 89.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  server:\n    image: ${SKILLHUB_SERVER_IMAGE:-ghcr.io/iflytek/skillhub-server}:${SKILLHUB_VERSION:-v0.2.31}\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:${API_PORT:-8080}:8080\"\n    environment:\n      SPRING_PROFILES_ACTIVE: docker\n      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--XX:MaxRAMPercentage=50}\n      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-skillhub}\n      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:-skillhub}\n      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?set a strong database password}\n      SPRING_DATA_REDIS_HOST: ${SPRING_DATA_REDIS_HOST:-redis}\n      SPRING_DATA_REDIS_PORT: ${SPRING_DATA_REDIS_PORT:-6379}\n      SKILLHUB_PUBLIC_BASE_URL: ${SKILLHUB_PUBLIC_BASE_URL:-http://localhost}\n      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}\n      SKILLHUB_DOWNLOAD_ANON_COOKIE_SECRET: ${SKILLHUB_DOWNLOAD_ANON_COOKIE_SECRET:?required}\n      SKILLHUB_STORAGE_PROVIDER: ${SKILLHUB_STORAGE_PROVIDER:-s3}\n      STORAGE_BASE_PATH: /var/lib/skillhub/storage\n      SKILLHUB_STORAGE_S3_ENDPOINT: ${SKILLHUB_STORAGE_S3_ENDPOINT:-http://minio:9000}\n      SKILLHUB_STORAGE_S3_PUBLIC_ENDPOINT: ${SKILLHUB_STORAGE_S3_PUBLIC_ENDPOINT:-}\n      SKILLHUB_STORAGE_S3_BUCKET: ${SKILLHUB_STORAGE_S3_BUCKET:-skillhub}\n      SKILLHUB_STORAGE_S3_REGION: ${SKILLHUB_STORAGE_S3_REGION:-us-east-1}\n      SKILLHUB_STORAGE_S3_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}\n      SKILLHUB_STORAGE_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?set a strong object store password}\n      SKILLHUB_STORAGE_S3_FORCE_PATH_STYLE: ${SKILLHUB_STORAGE_S3_FORCE_PATH_STYLE:-true}\n      SKILLHUB_STORAGE_S3_AUTO_CREATE_BUCKET: ${SKILLHUB_STORAGE_S3_AUTO_CREATE_BUCKET:-true}\n      SKILLHUB_STORAGE_S3_PRESIGN_EXPIRY: PT10M\n      SKILLHUB_ACTUATOR_EXPOSURE_INCLUDE: health,info\n      SKILLHUB_LOG_FORMAT: json\n    volumes:\n      - skillhub_storage:/var/lib/skillhub/storage\n    depends_on:\n      postgres:\n        condition: service_healthy\n      redis:\n        condition: service_healthy\n      minio:\n        condition: service_healthy\n      storage-permissions:\n        condition: service_completed_successfully\n\n  web:\n    image: ${SKILLHUB_WEB_IMAGE:-ghcr.io/iflytek/skillhub-web}:${SKILLHUB_VERSION:-v0.2.31}\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:${WEB_PORT:-8081}:80\"\n    environment:\n      SKILLHUB_WEB_API_BASE_URL: ${SKILLHUB_WEB_API_BASE_URL:-}\n      SKILLHUB_API_UPSTREAM: http://server:8080\n      SKILLHUB_TRUST_FORWARDED_PROTO: ${SKILLHUB_TRUST_FORWARDED_PROTO:-false}\n    depends_on:\n      - server\n\n  skill-scanner:\n    image: ${SKILLHUB_SCANNER_IMAGE:-ghcr.io/iflytek/skillhub-scanner}:${SKILLHUB_VERSION:-v0.2.31}\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:8000:8000\"\n    environment:\n      SKILL_SCANNER_LLM_API_KEY: ${SKILL_SCANNER_LLM_API_KEY:-}\n      SKILL_SCANNER_LLM_BASE_URL: ${SKILL_SCANNER_LLM_BASE_URL:-}\n      SKILL_SCANNER_LLM_MODEL: ${SKILL_SCANNER_LLM_MODEL:-}\n      SKILLHUB_SCANNER_MAX_CONCURRENT_SCANS: ${SKILLHUB_SCANNER_MAX_CONCURRENT_SCANS:-1}\n      SKILLHUB_SCANNER_HARD_TIMEOUT_SECONDS: ${SKILLHUB_SCANNER_HARD_TIMEOUT_SECONDS:-930}\n      SKILLHUB_SCANNER_MAX_UPLOAD_SIZE_BYTES: ${SKILLHUB_SCANNER_MAX_UPLOAD_SIZE_BYTES:-110100480}\n    healthcheck:\n      test: [\"CMD\", \"python\", \"-c\", \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()\"]\n      interval: 10s\n      timeout: 5s\n      retries: 10\n\n  postgres:\n    image: ${POSTGRES_IMAGE:-postgres:16-alpine}\n    restart: unless-stopped\n    ports:\n      - \"${POSTGRES_BIND_ADDRESS:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432\"\n    environment:\n      POSTGRES_DB: ${POSTGRES_DB:-skillhub}\n      POSTGRES_USER: ${POSTGRES_USER:-skillhub}\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a strong database password}\n    volumes:\n      - postgres_data:/var/lib/postgresql/data\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U ${POSTGRES_USER:-skillhub} -d ${POSTGRES_DB:-skillhub}\"]\n      interval: 5s\n      timeout: 5s\n      retries: 10\n\n  redis:\n    image: ${REDIS_IMAGE:-redis:7-alpine}\n    restart: unless-stopped\n    ports:\n      - \"${REDIS_BIND_ADDRESS:-127.0.0.1}:${REDIS_PORT:-6379}:6379\"\n    command: [\"redis-server\", \"--appendonly\", \"yes\"]\n    volumes:\n      - redis_data:/data\n    healthcheck:\n      test: [\"CMD\", \"redis-cli\", \"ping\"]\n      interval: 5s\n      timeout: 5s\n      retries: 10\n\n  minio:\n    image: ${MINIO_IMAGE:-docker.io/pgsty/silo:RELEASE.2026-09-16T00-00-00Z}\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:9000:9000\"\n      - \"127.0.0.1:9001:9001\"\n    environment:\n      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}\n      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set a strong object store password}\n    command: server /data --console-address \":9001\"\n    volumes:\n      - minio_data:/data\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://localhost:9000/minio/health/live\"]\n      interval: 5s\n      timeout: 5s\n      retries: 10\n\n  storage-permissions:\n    image: ${SKILLHUB_SERVER_IMAGE:-ghcr.io/iflytek/skillhub-server}:${SKILLHUB_VERSION:-v0.2.31}\n    user: \"0:0\"\n    entrypoint: [\"chown\", \"100:101\", \"/var/lib/skillhub/storage\"]\n    restart: \"no\"\n    network_mode: none\n    read_only: true\n    cap_drop: [ALL]\n    cap_add: [CHOWN]\n    volumes:\n      - skillhub_storage:/var/lib/skillhub/storage\n\nvolumes:\n  postgres_data:\n  redis_data:\n  minio_data:\n  skillhub_storage:\n",
+    "default_port": 8080,
+    "container_service_name": "server",
+    "env_vars": [
+      {
+        "name": "SKILLHUB_VERSION",
+        "default": "v0.2.31",
+        "description": "Pinned release tag shared by ghcr.io/iflytek/skillhub-server, skillhub-web, and skillhub-scanner; runtime.sh compares it with the compose.release.yml bundle-version marker.",
+        "required": true
+      },
+      {
+        "name": "API_PORT",
+        "default": "8080",
+        "description": "Host port published for the Spring Boot server container on container port 8080; matches docker_compose_template.default_port and the /api/* reverse_proxy_caddyfile route, and is pinned by API_PORT=8080 in .env.release.example.",
+        "required": false
+      },
+      {
+        "name": "POSTGRES_PASSWORD",
+        "default": "change-this-postgres-password",
+        "description": "PostgreSQL 16 credential consumed by both POSTGRES_PASSWORD and SPRING_DATASOURCE_PASSWORD; changing it after the first init does not rewrite an existing postgres_data cluster.",
+        "required": true
+      },
+      {
+        "name": "SKILLHUB_DOWNLOAD_ANON_COOKIE_SECRET",
+        "default": "",
+        "description": "Required signing key for anonymous download rate-limit cookies; compose.release.yml declares it with :?required so Compose refuses to start when unset.",
+        "required": true
+      },
+      {
+        "name": "SKILLHUB_PUBLIC_BASE_URL",
+        "default": "http://localhost",
+        "description": "Public entrypoint seen by browsers and the CLI, with no trailing slash; .env.release.example defaults to http://localhost for the zero-config quickstart, but production must override it with the HTTPS origin because device-auth, OIDC, CAS, and SAML callbacks derive redirect URIs from it.",
+        "required": true
+      },
+      {
+        "name": "SPRING_DATA_REDIS_HOST",
+        "default": "redis",
+        "description": "Spring Data Redis endpoint used for sessions, rate limits, and short-lived queue state; cluster and sentinel settings take precedence when set.",
+        "required": true
+      },
+      {
+        "name": "SKILLHUB_STORAGE_PROVIDER",
+        "default": "s3",
+        "description": "Object-storage backend for published skill archives; production uses s3 against MinIO, Aliyun OSS, or AWS S3 via SKILLHUB_STORAGE_S3_ENDPOINT.",
+        "required": true
+      },
+      {
+        "name": "SKILL_SCANNER_LLM_BASE_URL",
+        "default": "",
+        "description": "Optional OpenAI-compatible endpoint for the Python skill-scanner; leave empty with SKILL_SCANNER_LLM_API_KEY unset to run deterministic scans without any model calls.",
+        "required": false
+      },
+      {
+        "name": "SKILLHUB_SCANNER_MAX_CONCURRENT_SCANS",
+        "default": "1",
+        "description": "Scanner concurrency cap that bounds peak Python RSS; paired with SKILLHUB_SCANNER_HARD_TIMEOUT_SECONDS=930 and the 110100480-byte SKILLHUB_SCANNER_MAX_UPLOAD_SIZE_BYTES ceiling (105 MiB).",
+        "required": false
+      },
+      {
+        "name": "WEB_PORT",
+        "default": "8081",
+        "description": "Host port for the React 19 web/nginx container, which listens on container port 80. Both .env.release.example and .env.release.draft ship WEB_PORT=80; this hardened guide moves it to 8081 and binds loopback so Caddy can own port 80 for HTTP-01 and HTTPS redirects.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "skillhub.example.com {\n  encode gzip\n  @api path /api/* /actuator/*\n  handle @api {\n    reverse_proxy 127.0.0.1:8080\n  }\n  handle {\n    reverse_proxy 127.0.0.1:8081\n  }\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Verify host capacity and fetch the v0.2.31 release bundle",
+      "description": "Confirm the host has at least 8 GB RAM, 4 vCPU, and 60 GB of SSD-backed disk before pulling three ghcr.io images, postgres:16-alpine, redis:7-alpine, and the S3-compatible storage image. Clone the exact tag rather than main so the bundle-version marker, .env.release.example, and the shipped image tag agree. Derive every secret locally with openssl and never commit the resulting .env.release file into version control.",
+      "commands": "free -h && nproc && df -h /\ndocker --version && docker compose version\nmkdir -p /opt/stacks && cd /opt/stacks\ngit clone --branch v0.2.31 --depth 1 https://github.com/iflytek/skillhub.git\ncd /opt/stacks/skillhub\ncp .env.release.example .env.release\nprintf 'SKILLHUB_DOWNLOAD_ANON_COOKIE_SECRET=%s\\n' \"$(openssl rand -hex 32)\" >> .env.release\nprintf 'POSTGRES_PASSWORD=%s\\n' \"$(openssl rand -hex 24)\" >> .env.release\nprintf 'MINIO_ROOT_PASSWORD=%s\\n' \"$(openssl rand -hex 24)\" >> .env.release"
+    },
+    {
+      "step_title": "2. Pin versions, harden bind addresses, and validate the release config",
+      "description": "Replace the floating latest value with the verified tag, set the public HTTPS origin, and enable secure session cookies. Keep POSTGRES_BIND_ADDRESS and REDIS_BIND_ADDRESS at 127.0.0.1, and move WEB_PORT to 8081 so the TLS-terminating proxy can bind port 80 cleanly. The Makefile target make validate-release-config catches missing required variables before any container is created.",
+      "commands": "cd /opt/stacks/skillhub\nsed -i 's|^SKILLHUB_VERSION=.*|SKILLHUB_VERSION=v0.2.31|' .env.release\nsed -i 's|^SKILLHUB_PUBLIC_BASE_URL=.*|SKILLHUB_PUBLIC_BASE_URL=https://skillhub.example.com|' .env.release\nsed -i 's|^SESSION_COOKIE_SECURE=.*|SESSION_COOKIE_SECURE=true|' .env.release\nsed -i 's|^WEB_PORT=.*|WEB_PORT=8081|' .env.release\nprintf 'POSTGRES_BIND_ADDRESS=127.0.0.1\\nREDIS_BIND_ADDRESS=127.0.0.1\\n' >> .env.release\nmake validate-release-config\ngrep -E 'SKILLHUB_VERSION|PUBLIC_BASE_URL|SESSION_COOKIE_SECURE|WEB_PORT' .env.release"
+    },
+    {
+      "step_title": "3. Start the release Compose topology with local object storage",
+      "description": "Write the hardened compose template shown in this guide to compose.hardened.yml, then layer it over the shipped release manifest. Pulling pinned images first makes version skew visible before startup. The storage-permissions init container chowns the skillhub_storage volume to 100:101 exactly as compose.release.yml does, and health-gated depends_on prevents the JVM from racing the PostgreSQL cluster initialization.",
+      "commands": "cd /opt/stacks/skillhub\n# Save docker_compose_template.compose_yaml as compose.hardened.yml\ndocker compose --env-file .env.release -f compose.release.yml -f compose.hardened.yml config > /tmp/skillhub-resolved.yml\ndocker compose --env-file .env.release -f compose.release.yml -f compose.hardened.yml pull\ndocker compose --env-file .env.release -f compose.release.yml -f compose.hardened.yml up -d\ndocker compose --env-file .env.release -f compose.release.yml -f compose.hardened.yml ps\ndocker compose --env-file .env.release -f compose.release.yml -f compose.hardened.yml logs -f server --tail=80"
+    },
+    {
+      "step_title": "4. Assert health endpoints and measure real memory headroom",
+      "description": "Do not declare success on container running state alone. Check the Spring Boot actuator health endpoint, the Python scanner /health route, pg_isready, redis-cli ping, and the MinIO liveness endpoint. Then capture a docker stats snapshot during the builtin-skills initialization so you know the idle RSS baseline before onboarding namespaces, and confirm the kernel OOM log is clean.",
+      "commands": "curl -fsS http://127.0.0.1:8080/actuator/health; echo\ncurl -fsS http://127.0.0.1:8000/health; echo\ndocker compose exec postgres pg_isready -U skillhub -d skillhub\ndocker compose exec redis redis-cli ping\ncurl -fsS http://127.0.0.1:9000/minio/health/live; echo\ndocker stats --no-stream --format 'table {{.Name}}\\t{{.MemUsage}}\\t{{.CPUPerc}}'\nfree -m && dmesg -T | grep -i -E 'oom|killed process' | tail -n 10"
+    },
+    {
+      "step_title": "5. Terminate TLS with Caddy and exercise the CLI login path",
+      "description": "Install the matching Caddyfile that routes /api/* and /actuator/* to the server on 127.0.0.1:8080 and everything else to the web bundle on 127.0.0.1:8081. Validate and reload without downtime, then verify that the Set-Cookie header carries Secure and that the CLI can authenticate against SKILLHUB_PUBLIC_BASE_URL. Keep SKILLHUB_TRUST_FORWARDED_PROTO=false unless the proxy strips and rewrites X-Forwarded-Proto.",
+      "commands": "sudo cp /opt/stacks/skillhub/Caddyfile /etc/caddy/Caddyfile\nsudo caddy validate --config /etc/caddy/Caddyfile\nsudo caddy reload --config /etc/caddy/Caddyfile\ncurl -sSI https://skillhub.example.com/actuator/health | head -n 12\ncurl -sSI https://skillhub.example.com/ | grep -i '^set-cookie'\ndocker compose --env-file .env.release -f compose.release.yml -f compose.hardened.yml exec server printenv SKILLHUB_PUBLIC_BASE_URL"
+    },
+    {
+      "step_title": "6. Establish backups and a repeatable pinned-tag upgrade",
+      "description": "Back up the three stateful volumes before any upgrade: PostgreSQL holds versions, namespaces, RBAC roles, reviews, and audit logs; Redis holds appendonly session state; MinIO holds the skill tarballs. Because runtime.sh refuses mixed bundle versions, upgrade by changing SKILLHUB_VERSION plus the compose marker together, pulling, and recreating in one operation. Never rely on SKILLHUB_VERSION=latest in production.",
+      "commands": "cd /opt/stacks/skillhub\ndocker compose exec postgres pg_dump -U skillhub -Fc skillhub > /var/backups/skillhub-$(date +%F).dump\ndocker compose exec redis redis-cli BGSAVE\ndocker compose logs --no-color server > /var/backups/skillhub-server-$(date +%F).log\nsed -i 's|^SKILLHUB_VERSION=.*|SKILLHUB_VERSION=v0.2.31|' .env.release\nhead -n 1 compose.release.yml | grep 'skillhub-bundle-version'\ndocker compose --env-file .env.release -f compose.release.yml -f compose.hardened.yml pull\ndocker compose --env-file .env.release -f compose.release.yml -f compose.hardened.yml up -d"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "required variable SKILLHUB_DOWNLOAD_ANON_COOKIE_SECRET is missing a value",
+      "cause": "compose.release.yml declares SKILLHUB_DOWNLOAD_ANON_COOKIE_SECRET with the :?required interpolation modifier for signing anonymous download rate-limit cookies. A fresh .env.release copied from .env.release.example does not define it, so Docker Compose aborts before creating any container.",
+      "fix_commands": "cd /opt/stacks/skillhub\nprintf 'SKILLHUB_DOWNLOAD_ANON_COOKIE_SECRET=%s\\n' \"$(openssl rand -hex 32)\" >> .env.release\nmake validate-release-config\ndocker compose --env-file .env.release -f compose.release.yml -f compose.hardened.yml up -d"
+    },
+    {
+      "error_signature": "runtime.sh: compose.release.yml bundle version does not match .env.release.example (pinned --version mismatch)",
+      "cause": "The first line of compose.release.yml carries a # skillhub-bundle-version: marker that release publishing replaces with the tag; runtime.sh compares that marker, the env template, and the pinned --version so a compose manifest from one release cannot run next to a template from another. Mixing a v0.2.31 clone with SKILLHUB_VERSION=latest or an older .env.release triggers this guard.",
+      "fix_commands": "cd /opt/stacks/skillhub\nhead -n 3 compose.release.yml\nsed -i 's|^SKILLHUB_VERSION=.*|SKILLHUB_VERSION=v0.2.31|' .env.release\ngit describe --tags --exact-match\nmake validate-release-config\n./runtime.sh up --version v0.2.31"
+    },
+    {
+      "error_signature": "HikariPool-1 - Connection is not available, request timed out after 30000ms (org.postgresql.util.PSQLException: Connection to postgres:5432 refused)",
+      "cause": "The Spring Boot server started before PostgreSQL finished its initial cluster creation, or POSTGRES_PASSWORD was changed after postgres_data had already been initialized. The official image only applies POSTGRES_DB, POSTGRES_USER, and POSTGRES_PASSWORD on an empty data directory, so rotating the value in .env.release silently breaks JDBC authentication.",
+      "fix_commands": "docker compose ps postgres server\ndocker compose logs postgres --tail=60\ndocker compose exec postgres pg_isready -U skillhub -d skillhub\ndocker compose exec postgres psql -U skillhub -d skillhub -c \"ALTER USER skillhub WITH PASSWORD 'THE_VALUE_IN_ENV_RELEASE';\"\ndocker compose restart server"
+    },
+    {
+      "error_signature": "skillhub-server exited with code 137 (SIGKILL / OOMKilled) with java.lang.OutOfMemoryError: Java heap space in logs",
+      "cause": "A suite-bundle import, bulk publish, or builtin-skills initialization loads large Markdown overviews (SKILLHUB_PUBLISH_OVERVIEW_MAX_LENGTH=20000), archive metadata, and audit-log writes while PostgreSQL shared_buffers and the MinIO Go allocator compete for the same 4 GB host. Without an explicit JVM heap cap the container uses MaxRAMPercentage against cgroup limits and the kernel kills it.",
+      "fix_commands": "free -m && dmesg -T | grep -i -E 'oom|killed process' | tail -n 10\ndocker stats --no-stream\ndocker compose logs server --tail=100 | grep -i -E 'OutOfMemory|heap'\n# Add JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=50 to the server environment, keep SKILLHUB_SCANNER_MAX_CONCURRENT_SCANS=1, and move to 16 GB RAM:\ndocker compose --env-file .env.release -f compose.release.yml -f compose.hardened.yml up -d --force-recreate server"
+    },
+    {
+      "error_signature": "skill-scanner healthcheck failing: urllib.request.urlopen('http://127.0.0.1:8000/health') timeout, plus HTTP 413 on skill upload",
+      "cause": "The default SKILLHUB_SCANNER_MAX_UPLOAD_SIZE_BYTES is 110100480 (105 MiB) and SKILLHUB_SCANNER_HARD_TIMEOUT_SECONDS is 930. A large archive or an unreachable SKILL_SCANNER_LLM_BASE_URL keeps the single Python worker busy until the hard timeout, so the healthcheck times out, the container is marked unhealthy, and publishes fail with a size rejection.",
+      "fix_commands": "docker compose ps skill-scanner\ndocker compose logs skill-scanner --tail=80\ncurl -fsS http://127.0.0.1:8000/health || true\n# Raise SKILLHUB_SCANNER_MAX_UPLOAD_SIZE_BYTES and clear SKILL_SCANNER_LLM_BASE_URL when scanning offline:\nsed -i 's|^SKILL_SCANNER_LLM_BASE_URL=.*|SKILL_SCANNER_LLM_BASE_URL=|' .env.release\ndocker compose --env-file .env.release -f compose.release.yml -f compose.hardened.yml up -d --force-recreate skill-scanner"
+    },
+    {
+      "error_signature": "The specified bucket does not exist / AccessDenied from SKILLHUB_STORAGE_S3_ENDPOINT (presigned download returns 403)",
+      "cause": "SKILLHUB_STORAGE_PROVIDER=s3 with SKILLHUB_STORAGE_S3_AUTO_CREATE_BUCKET=false means the operator must provision SKILLHUB_STORAGE_S3_BUCKET and matching credentials. MinIO and other S3-compatible stores also require SKILLHUB_STORAGE_S3_FORCE_PATH_STYLE=true, and a mismatched SKILLHUB_STORAGE_S3_PUBLIC_ENDPOINT produces presigned URLs valid only for the internal Docker hostname.",
+      "fix_commands": "docker compose exec server printenv | grep '^SKILLHUB_STORAGE_S3_'\ndocker compose exec minio curl -fsS http://localhost:9000/minio/health/live\n# Set SKILLHUB_STORAGE_S3_AUTO_CREATE_BUCKET=true, SKILLHUB_STORAGE_S3_FORCE_PATH_STYLE=true, and SKILLHUB_STORAGE_S3_PUBLIC_ENDPOINT=https://skillhub.example.com in .env.release:\ndocker compose --env-file .env.release -f compose.release.yml -f compose.hardened.yml up -d --force-recreate server\ndocker compose logs server --tail=60 | grep -i -E 'bucket|s3'"
+    },
+    {
+      "error_signature": "502 Bad Gateway from Caddy after login, with the browser refusing the session cookie",
+      "cause": "The reverse proxy forwards everything to the web container while the API lives on 127.0.0.1:8080, or SESSION_COOKIE_SECURE stays false behind HTTPS and SKILLHUB_PUBLIC_BASE_URL still reads http://localhost. OIDC, CAS, SAML, and device-auth callbacks derive their redirect URIs from that base URL and fail with inconsistent scheme errors.",
+      "fix_commands": "sudo caddy validate --config /etc/caddy/Caddyfile\ncurl -sSI https://skillhub.example.com/api/v1/skills | head -n 8\ngrep -E 'SKILLHUB_PUBLIC_BASE_URL|SESSION_COOKIE_SECURE|WEB_PORT' .env.release\nsed -i 's|^SESSION_COOKIE_SECURE=.*|SESSION_COOKIE_SECURE=true|' .env.release\ndocker compose --env-file .env.release -f compose.release.yml -f compose.hardened.yml up -d --force-recreate server web\nsudo caddy reload --config /etc/caddy/Caddyfile"
+    }
+  ],
+  "architecture_notes": "SkillHub's memory profile is dominated by the JVM, not by the agent skills themselves. The server container runs Java 21 with SPRING_PROFILES_ACTIVE=docker, a HikariCP pool against jdbc:postgresql://postgres:5432/skillhub, and Spring Data Redis pointed at SPRING_DATA_REDIS_HOST=redis. Expect roughly 1.8 to 2.2 GB resident for the Spring context, thread stacks, Metaspace, and GC headroom once namespaces, RBAC evaluation, audit-log writers, and actuator endpoints are warm. The Python skill-scanner adds 0.6 to 0.9 GB at idle and materially more when SKILL_SCANNER_LLM_API_KEY is set and a 105 MiB archive (SKILLHUB_SCANNER_MAX_UPLOAD_SIZE_BYTES=110100480) is unpacked, parsed, and described. SKILLHUB_SCANNER_MAX_CONCURRENT_SCANS=1 is deliberate: two concurrent scans plus a 930-second hard timeout is the classic OOM recipe on 4 GB hosts. The React 19 web image is an nginx proxy to SKILLHUB_API_UPSTREAM=http://server:8080 and stays near 100 to 200 MB.\n\nPersistence splits three ways. postgres_data holds versions, namespaces, users, review state, audit logs, and the full-text search catalog; redis_data is appendonly-enabled and carries sessions, rate-limit counters, and short-lived queue state; minio_data holds skill archives and presigned-download staging. No dedicated vector database ships here: the 0.8 GB vector_index allowance is the PostgreSQL full-text and GIN index plus the scanner description cache, not Qdrant or pgvector. SKILLHUB_DISCOVERY_ENABLED=false and SKILLHUB_AI_ENABLED=false keep task discovery and the OpenAI-compatible model path off by default.\n\nQueue and index spikes come from suite-bundle imports, bulk publishes, builtin-skills initialization, and the lossy business-logs exporter (SKILLHUB_BUSINESS_LOGS_MAX_QUEUE_SIZE=2048, MAX_EXPORT_BATCH_SIZE=256), compounded by SKILLHUB_LOG_ASYNC_QUEUE_SIZE=1024 async logging. With PostgreSQL autovacuum on audit tables and MinIO's Go allocator, transient peaks of 2 to 3 GB above idle RSS are normal. Capping the JVM with -XX:MaxRAMPercentage=50, keeping shared_buffers near 512 MB, and reserving 1.6 GB of OS headroom for page cache prevents exit code 137 during large uploads. The 89 USD monthly cloud equivalent covers managed PostgreSQL 16, managed Redis 7, S3, registry seats, and scanning model calls; at 0.0293 USD per million tokens for mistralai/mistral-nemo or 0.055 USD for openai/gpt-oss-20b, LLM cost is negligible beside infrastructure.\n\nConcrete failure modes follow from that topology. At config-evaluation time, SKILLHUB_DOWNLOAD_ANON_COOKIE_SECRET is declared with the :?required interpolation modifier in compose.release.yml, so docker compose config aborts with \"required variable SKILLHUB_DOWNLOAD_ANON_COOKIE_SECRET is missing a value\" before any container exists; the same :?required guard is worth applying to POSTGRES_PASSWORD and MINIO_ROOT_PASSWORD. Version skew is the second startup killer: the # skillhub-bundle-version: marker, .env.release.example, and the pinned --version are cross-checked by runtime.sh because mixing SKILLHUB_VERSION=latest with an older compose manifest runs three ghcr.io images from different tags against one postgres_data volume. Rotating POSTGRES_PASSWORD after that volume is initialized is equally silent: the official postgres:16-alpine image only reads POSTGRES_DB, POSTGRES_USER, and POSTGRES_PASSWORD on an empty data directory, so the JVM then logs \"password authentication failed for user \\\"skillhub\\\"\" followed by HikariPool-1 - Connection is not available, request timed out after 30000ms. Health-gated depends_on on postgres, redis, and minio removes the startup race, and the storage-permissions init container chowns /var/lib/skillhub/storage to 100:101 because a named volume masks the app-owned directory created in server/Dockerfile; skipping it yields Permission denied when a publish stages an archive at STORAGE_BASE_PATH.\n\nDuring normal operation the scanner is the narrowest choke point. Its healthcheck runs urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2) every 10s with retries: 10, while SKILLHUB_SCANNER_MAX_CONCURRENT_SCANS=1 holds a single Python worker for up to SKILLHUB_SCANNER_HARD_TIMEOUT_SECONDS=930; a 105 MiB archive or a hanging SKILL_SCANNER_LLM_BASE_URL therefore marks the container unhealthy and publishes fail with HTTP 413 above SKILLHUB_SCANNER_MAX_UPLOAD_SIZE_BYTES=110100480. Object storage fails at the boundary instead: leaving SKILLHUB_STORAGE_S3_PUBLIC_ENDPOINT empty while SKILLHUB_STORAGE_S3_ENDPOINT points at http://minio:9000 bakes an unroutable Docker hostname into presigned download URLs, producing 403 or SignatureDoesNotMatch in the CLI, and SKILLHUB_STORAGE_S3_FORCE_PATH_STYLE=false against MinIO returns \"The specified bucket does not exist\" unless SKILLHUB_STORAGE_S3_AUTO_CREATE_BUCKET=true has provisioned the bucket. Configuration drift is also reload-sensitive: SKILLHUB_PUBLISH_OVERVIEW_MAX_LENGTH=20000 requires recreating the server container rather than docker compose restart, and SKILLHUB_WEB_ANALYTICS_CONFIG needs --force-recreate web. Behind Caddy, SESSION_COOKIE_SECURE=false plus SKILLHUB_PUBLIC_BASE_URL=http://localhost gives a login loop from rejected cookies and inconsistent OIDC/CAS/SAML redirect schemes; set SKILLHUB_TRUST_FORWARDED_PROTO=true only when that proxy rewrites X-Forwarded-Proto and blocks direct access to the web container. Finally, SKILLHUB_BUSINESS_LOGS_MAX_QUEUE_SIZE=2048, SKILLHUB_BUSINESS_LOGS_MAX_EXPORT_BATCH_SIZE=256, and SKILLHUB_LOG_ASYNC_QUEUE_SIZE=1024 are bounded queues, so a burst sheds analytics and log events silently instead of back-pressuring the request path — a lossy design that is safe for RAM but must not be mistaken for an audit-log guarantee.\n\nMitigations belong in the runbook, not in an incident. Cap the JVM with JAVA_TOOL_OPTIONS=-XX:MaxRAMPercentage=50, hold PostgreSQL shared_buffers near 512 MB, keep the scanner at one worker, and leave 1.6 GB of os_headroom for page cache so exit code 137 never appears in dmesg -T. Verify with docker stats --no-stream plus curl -fsS http://127.0.0.1:8080/actuator/health, curl -fsS http://127.0.0.1:8000/health, pg_isready, redis-cli ping, and http://localhost:9000/minio/health/live; keep SKILLHUB_ACTUATOR_EXPOSURE_INCLUDE=health,info and SKILLHUB_TRACING_MODE=none until an OTLP receiver exists. Before any tag change take pg_dump -Fc, redis-cli BGSAVE, and a minio_data snapshot, since the release topology recreates its single server with no mixed-version window. Enabling compose.analytics-umami.yml adds a second postgres:16-alpine and ghcr.io/umami-software/umami:3.4.1 on the external skillhub-analytics network, roughly 0.8 to 1.2 GB of extra resting usage, so reserve that headroom above 16 GB.",
+  "faqs": [
+    {
+      "question": "Does SkillHub require a GPU or a locally hosted LLM to scan and describe skills?",
+      "answer": "No. requires_gpu is false for the entire release topology. The Java 21 server, React 19 web bundle, PostgreSQL 16, Redis 7, MinIO-compatible storage, and the Python skill-scanner are all CPU-only. Optional model calls are wired through SKILL_SCANNER_LLM_BASE_URL, SKILL_SCANNER_LLM_API_KEY, and SKILL_SCANNER_LLM_MODEL for the scanner, or the server-side SKILLHUB_AI_ENABLED, SKILLHUB_AI_BASE_URL, SKILLHUB_AI_MODEL, SKILLHUB_AI_API_KEY, and SKILLHUB_AI_TIMEOUT=30s pair. Leaving those empty yields deterministic rule-based scans. If you later attach an open-weight model locally, budget the gpu_vram_tiers as a separate inference host rather than co-locating it with the registry; the live pricing snapshot makes hosted inference cheaper for modest publish volume."
+    },
+    {
+      "question": "Why is 8 GB RAM the floor when the repository only declares PostgreSQL and Redis as detected services?",
+      "answer": "The detected_services field covers the two datastores, not the application tier. compose.release.yml additionally runs ghcr.io/iflytek/skillhub-server (a Java 21 Spring Boot JVM with a HikariCP pool and Spring Data Redis), ghcr.io/iflytek/skillhub-web (React 19 served by nginx with SKILLHUB_API_UPSTREAM=http://server:8080), ghcr.io/iflytek/skillhub-scanner (Python on port 8000), a storage-permissions init container, and an S3-compatible store. Idle RSS lands near 6.4 GB once the JVM heap, Postgres page cache, Redis AOF buffers, nginx, and the scanner are counted. The 3.6 GB app_core, 2.0 GB database_cache, 0.8 GB index/cache, and 1.6 GB os_headroom budget adds up to 8.0 GB; a 4 GB node only survives until the first large publish or suite-bundle import."
+    },
+    {
+      "question": "Can I replace bundled PostgreSQL, Redis, and MinIO with managed services?",
+      "answer": "Yes. The server reads SPRING_DATASOURCE_URL, SPRING_DATASOURCE_USERNAME, and SPRING_DATASOURCE_PASSWORD, so point it at an external PostgreSQL 16 instance. For Redis, .env.release.example supports SPRING_DATA_REDIS_CLUSTER_NODES and SPRING_DATA_REDIS_CLUSTER_MAX_REDIRECTS for Cluster, or SPRING_DATA_REDIS_SENTINEL_MASTER and SPRING_DATA_REDIS_SENTINEL_NODES for Sentinel, which takes precedence if both are set, plus connect and read timeouts. Object storage switches via SKILLHUB_STORAGE_S3_ENDPOINT, SKILLHUB_STORAGE_S3_PUBLIC_ENDPOINT, SKILLHUB_STORAGE_S3_BUCKET, SKILLHUB_STORAGE_S3_REGION, SKILLHUB_STORAGE_S3_FORCE_PATH_STYLE, and SKILLHUB_STORAGE_S3_AUTO_CREATE_BUCKET, with SKILLHUB_STORAGE_S3_PRESIGN_EXPIRY=PT10M. The 89 USD monthly cloud-equivalent figure is essentially the price of those managed pieces plus registry seats."
+    },
+    {
+      "question": "What does the vector_index memory line mean if there is no vector database in the stack?",
+      "answer": "It is a sizing allowance for the search-side working set, not a Qdrant, Milvus, or Weaviate container. Discovery in SkillHub is full-text search with filters by namespace, downloads, ratings, and recency, backed by PostgreSQL indexes; the scanner also caches parsed descriptions during a scan. Budgeting 0.8 GB for those index pages and caches keeps the memory_breakdown_gb honest without pretending the release Compose topology ships an embedding engine. SKILLHUB_DISCOVERY_ENABLED=false keeps POST /api/v1/skills/discover off by default, and enabling the Web marketplace task mode additionally requires VITE_SKILLHUB_DISCOVERY_ENABLED=true at build time."
+    },
+    {
+      "question": "How do I upgrade between release tags without corrupting state?",
+      "answer": "Back up postgres_data with pg_dump -Fc, force a Redis BGSAVE, and snapshot minio_data first. Then set SKILLHUB_VERSION to the exact tag (v0.2.31 here), ensure the # skillhub-bundle-version: marker at the top of compose.release.yml and the copy in .env.release.example both match, and let runtime.sh validate the pinned --version. Release publishing substitutes that marker into the manifest precisely so a compose file from one release cannot silently run next to a template from another. compose.release.yml also recreates its single server without an old and new mixed-version window, which is why SKILLHUB_SUITE_BUNDLE_CONFIRMATION_ENABLED defaults to false while SKILLHUB_SUITE_REVIEW_WRITES_ENABLED stays true."
+    },
+    {
+      "question": "Which published ports must stay on loopback, and how should the proxy be configured?",
+      "answer": "PostgreSQL uses ${POSTGRES_BIND_ADDRESS:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432 and Redis uses ${REDIS_BIND_ADDRESS:-127.0.0.1}:${REDIS_PORT:-6379}:6379; the upstream docker-compose.yml publishes 8000, 9000, and 9001 more broadly, which is unsafe outside a dev laptop. Keep the scanner on 127.0.0.1:8000, MinIO API on 127.0.0.1:9000, its console on 127.0.0.1:9001, and the API on 127.0.0.1:8080. Move WEB_PORT to 8081 so Caddy owns port 80, route /api/* and /actuator/* to 8080, and everything else to 8081. Set SESSION_COOKIE_SECURE=true and an HTTPS SKILLHUB_PUBLIC_BASE_URL; only enable SKILLHUB_TRUST_FORWARDED_PROTO=true when a trusted TLS-terminating proxy rewrites X-Forwarded-Proto and blocks direct access to the web container."
+    },
+    {
+      "question": "What do the analytics and business-log Compose overlays cost in RAM and operational complexity?",
+      "answer": "compose.analytics-umami.yml is an independent Compose project that runs ghcr.io/umami-software/umami:3.4.1 with its own postgres:16-alpine, UMAMI_DB_PASSWORD, UMAMI_APP_SECRET, and a 127.0.0.1:8300:3000 binding, joined to the app only through the external skillhub-analytics network. compose.release.business-logs.yml and compose.business-logs-collector.yml add a lossy event exporter with SKILLHUB_BUSINESS_LOGS_MAX_QUEUE_SIZE=2048, SKILLHUB_BUSINESS_LOGS_MAX_EXPORT_BATCH_SIZE=256, and a defined event allowlist covering publication, download, review, promotion, and status changes. Both are off by default (SKILLHUB_ANALYTICS_NETWORK_ENABLED=false, SKILLHUB_BUSINESS_LOGS_ENABLED=false). Enable them only above 16 GB RAM, since another JVM-free but memory-hungry Postgres plus Node process raises resting usage by roughly 0.8 to 1.2 GB."
+    },
+    {
+      "question": "What is the safest bootstrap and governance configuration for a first production install?",
+      "answer": "Use .env.release.draft as the field-by-field checklist rather than the example defaults. Set BOOTSTRAP_ADMIN_ENABLED=true with BOOTSTRAP_ADMIN_USER_ID=docker-admin for the first login only, then rotate BOOTSTRAP_ADMIN_PASSWORD and disable bootstrap. Configure SPRING_MAIL_HOST, SPRING_MAIL_PORT=587, SPRING_MAIL_USERNAME, SPRING_MAIL_PASSWORD, and STARTTLS so password reset codes work, and set SKILLHUB_AUTH_PASSWORD_RESET_CODE_EXPIRY=PT10M. Keep SKILLHUB_ACTUATOR_EXPOSURE_INCLUDE=health,info instead of a wildcard, SKILLHUB_TRACING_MODE=none until you have an OTLP receiver, and SKILLHUB_LOG_FORMAT=json for central collection. Finally, set SKILLHUB_STORAGE_S3_AUTO_CREATE_BUCKET=false once the bucket exists and rotate SKILLHUB_DOWNLOAD_ANON_COOKIE_SECRET per deployment."
+    }
+  ]
+}
