@@ -116,6 +116,16 @@ def gather_report() -> dict[str, Any]:
         alerts.append(f"⚠️ Actions 运行失败提醒：近 10 次工作流中有 {failed_runs} 次失败。")
     if recent_7d_commits == 0:
         alerts.append("⚠️ WorkBuddy 断更提醒：过去 7 天无新页面提交，请检查 GitHub Actions 中的 WorkBuddy Automated Guide Generator 工作流及授权 Token 状态。")
+    try:
+        pipeline_cfg = json.loads((ROOT_DIR / "config" / "pipeline.json").read_text(encoding="utf-8"))
+        exp_str = str(pipeline_cfg.get("wb_oauth_expires_utc", "")).strip()
+        if exp_str:
+            exp_date = dt.date.fromisoformat(exp_str)
+            days_left = (exp_date - dt.datetime.now(dt.timezone.utc).date()).days
+            if days_left < 10:
+                alerts.append(f"⏰ WorkBuddy 网页授权将于 {exp_str} 到期（剩余 {days_left} 天），届时回 Antigravity 点一次新链接即可无缝续期。")
+    except Exception:
+        pass
     if stars >= 25 or total_guides >= 60 or (isinstance(views_14d, int) and views_14d >= 300):
         alerts.append("🎯 里程碑达标提醒：站点内容/热度已达标，可申请海外联盟推广链接填入 config/affiliates.json 开启变现！")
 

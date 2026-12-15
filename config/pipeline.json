@@ -6,6 +6,7 @@
   "repo": "Super-cz/selfhost-ai-calc",
   "branch": "main",
   "launch_date": "2026-12-15",
+  "wb_oauth_expires_utc": "2027-01-12",
   "sprint_days": 18,
   "sprint_daily_tasks": 3,
   "cruise_daily_tasks": 2,

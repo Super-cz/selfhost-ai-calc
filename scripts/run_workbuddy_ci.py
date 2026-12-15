@@ -126,7 +126,7 @@ def send_auth_alert_email(detail: str) -> None:
     subject = "【SelfHostCalc 提醒】WorkBuddy 授权 Token 已过期，需重新一键授权"
     text_body = f"""你好，
 
-GitHub Actions 中的 WorkBuddy 自动生成任务在 {now_utc} 检测到授权失效（通常每 60 天需刷新一次）。
+GitHub Actions 中的 WorkBuddy 自动生成任务在 {now_utc} 检测到授权失效（WorkBuddy 网页登录授权默认有效期 28 天）。
 
 错误摘要：
 {detail[:1000]}
@@ -246,11 +246,25 @@ def looks_like_auth_error(text: str) -> bool:
     return any(m in low for m in AUTH_ERROR_MARKERS)
 
 
+def extract_result_envelope(parsed: Any) -> dict[str, Any] | None:
+    if isinstance(parsed, dict):
+        return parsed
+    if isinstance(parsed, list):
+        for item in reversed(parsed):
+            if isinstance(item, dict) and item.get("type") == "result":
+                return item
+        for item in reversed(parsed):
+            if isinstance(item, dict) and ("result" in item or "structured_output" in item or "content" in item):
+                return item
+    return None
+
+
 def extract_json_fallback(stdout_text: str) -> dict[str, Any] | None:
     """If codebuddy -p printed JSON instead of writing /tmp/wb_guide_output.json, extract it."""
     candidates: list[str] = [stdout_text.strip()]
     try:
-        envelope = json.loads(stdout_text)
+        parsed = json.loads(stdout_text)
+        envelope = extract_result_envelope(parsed)
         if isinstance(envelope, dict):
             if isinstance(envelope.get("structured_output"), dict):
                 return envelope["structured_output"]
@@ -323,7 +337,8 @@ def invoke_codebuddy(
 
     # Print brief telemetry summary without leaking tokens
     try:
-        meta = json.loads(proc.stdout)
+        parsed = json.loads(proc.stdout)
+        meta = extract_result_envelope(parsed)
         if isinstance(meta, dict):
             if meta.get("is_error"):
                 print(f"WorkBuddy CLI reported is_error=True: {str(meta)[:500]}")
