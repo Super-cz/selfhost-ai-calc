@@ -206,7 +206,7 @@
 
       var sumRam = round1(appCore + dbCache + vecIdx + osHead);
       var totalRam = Math.max(hp.base_ram_gb, sumRam);
-      var vcpu = Math.max(hp.base_vcpu, Math.ceil(hp.base_vcpu + state.users / 60));
+      var vcpu = Math.max(hp.base_vcpu, Math.ceil(hp.base_vcpu + Math.max(0, state.users - 10) / 50));
       var diskGb = Math.round(hp.base_disk_gb * state.retention + state.tokensM * 0.8);
       var vramGb = state.tier === "cloud" ? 0 : Number((hp.gpu_vram_tiers || {})[state.tier] || 6);
       if (vramGb > 0 && totalRam < Math.round(vramGb * 0.8)) {

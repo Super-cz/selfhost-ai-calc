@@ -166,7 +166,7 @@ def fetch_live_llm_benchmarks() -> dict[str, Any]:
             provider = mid.split("/", 1)[0]
             ctx_len = int(m.get("context_length") or 0)
             blended_pm = round(in_pm * 0.75 + out_pm * 0.25, 4)
-            is_open_weight = provider in {"deepseek", "qwen", "meta-llama", "mistralai"}
+            is_open_weight = provider in {"deepseek", "qwen", "meta-llama", "mistralai"} or "gemma" in mid or "gpt-oss" in mid
             models_out.append({
                 "id": mid,
                 "name": str(m.get("name") or mid),

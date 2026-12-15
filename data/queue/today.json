@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-15T09:10:25+00:00",
+  "generated_at": "2026-12-15T09:19:41+00:00",
   "date_utc": "2026-12-15",
   "mode": "sprint",
   "days_since_launch": 0,
@@ -18,7 +18,7 @@
         "repo_url": "https://github.com/iflytek/skillhub",
         "suggested_category": "AI Agents",
         "description": "Self-hosted, open-source agent skill registry for enterprises. Publish & version skill packages, govern with RBAC and audit logs, deploy   on-premise with Docker or Kubernetes.",
-        "stars": 5566,
+        "stars": 5567,
         "forks": 791,
         "open_issues": 21,
         "language": "Java",
@@ -101,7 +101,7 @@
           "input_per_1m_usd": 0.024,
           "output_per_1m_usd": 0.112,
           "blended_per_1m_usd": 0.046,
-          "is_open_weight": false
+          "is_open_weight": true
         },
         {
           "id": "google/gemma-4-26b-a4b-it:tee",
@@ -111,7 +111,7 @@
           "input_per_1m_usd": 0.032,
           "output_per_1m_usd": 0.117,
           "blended_per_1m_usd": 0.0533,
-          "is_open_weight": false
+          "is_open_weight": true
         },
         {
           "id": "qwen/qwen4-35b-a3b",
@@ -141,7 +141,7 @@
           "input_per_1m_usd": 0.03,
           "output_per_1m_usd": 0.13,
           "blended_per_1m_usd": 0.055,
-          "is_open_weight": false
+          "is_open_weight": true
         }
       ]
     },
@@ -238,7 +238,7 @@
           "input_per_1m_usd": 0.024,
           "output_per_1m_usd": 0.112,
           "blended_per_1m_usd": 0.046,
-          "is_open_weight": false
+          "is_open_weight": true
         },
         {
           "id": "google/gemma-4-26b-a4b-it:tee",
@@ -248,7 +248,7 @@
           "input_per_1m_usd": 0.032,
           "output_per_1m_usd": 0.117,
           "blended_per_1m_usd": 0.0533,
-          "is_open_weight": false
+          "is_open_weight": true
         },
         {
           "id": "qwen/qwen4-35b-a3b",
@@ -278,7 +278,7 @@
           "input_per_1m_usd": 0.03,
           "output_per_1m_usd": 0.13,
           "blended_per_1m_usd": 0.055,
-          "is_open_weight": false
+          "is_open_weight": true
         }
       ]
     },
@@ -381,7 +381,7 @@
           "input_per_1m_usd": 0.024,
           "output_per_1m_usd": 0.112,
           "blended_per_1m_usd": 0.046,
-          "is_open_weight": false
+          "is_open_weight": true
         },
         {
           "id": "google/gemma-4-26b-a4b-it:tee",
@@ -391,7 +391,7 @@
           "input_per_1m_usd": 0.032,
           "output_per_1m_usd": 0.117,
           "blended_per_1m_usd": 0.0533,
-          "is_open_weight": false
+          "is_open_weight": true
         },
         {
           "id": "qwen/qwen4-35b-a3b",
@@ -421,7 +421,7 @@
           "input_per_1m_usd": 0.03,
           "output_per_1m_usd": 0.13,
           "blended_per_1m_usd": 0.055,
-          "is_open_weight": false
+          "is_open_weight": true
         }
       ]
     }
