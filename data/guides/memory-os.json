@@ -1,0 +1,191 @@
+{
+  "slug": "memory-os",
+  "title": "Memory OS Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "ClaudioDrews/memory-os",
+  "repo_url": "https://github.com/ClaudioDrews/memory-os",
+  "category": "RAG & Vector DB",
+  "updated_at": "2026-12-16",
+  "verified_version": "v0.4.0",
+  "stars_snapshot": 1437,
+  "license": "MIT",
+  "summary": "Memory OS v0.4.0 is a seven-layer persistent memory stack for Hermes Agent that pairs an arq/Redis ingestion worker with Qdrant dense-and-sparse retrieval, SQLite FTS5 session search, structured facts, fabric recall and an auto-curated wiki vault. It ships no monolithic HTTP server: host-side Python scripts, cron/systemd units and a Docker worker form the control plane, so sizing is driven by a 4096-dimension vector index and embedding model residency rather than web traffic.",
+  "verdict_150w": "Memory OS will not fit a 1 GB VPS. It is a local memory control plane, not a web app: an arq worker on Redis, a Qdrant knowledge_base collection at EMBEDDING_DIMS=4096, SQLite FTS5 state, a Hermes plugin and optional Ollama embeddings. The floor is 4 GB RAM and 2 vCPU with cloud embeddings, or 8 GB with local embeddings and FastEmbed BM25 sparse queries. Self-host if you run Hermes Agent, want conversation history and vault pages on your own disk, and accept systemd units, cron rewrites and SQLite repair. Skip it for a managed multi-tenant memory API or on a 2 GB host. The trade-off is dimensional and operational: a 4096-dim float32 point costs 16 KB before HNSW links, and the worker re-indexes sessions every 10 minutes, so ARQ_MAX_JOBS=10 brings ingestion spikes, WRONGPASS and 403 auth drift, dimension-mismatch upserts, DLQ growth and OOM kills. Qdrant Cloud, Redis Cloud and a worker VM run near $39/mo, cheap beside that tuning burden.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 0.8,
+    "base_vcpu": 2,
+    "base_disk_gb": 40,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 1.5,
+      "database_cache": 0.6,
+      "vector_index": 1.4,
+      "os_headroom": 0.5
+    },
+    "saas_cloud_equivalent_usd_mo": 39.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  # Broker + result store for the arq worker (requirements.txt: arq>=0.28.0, redis>=5.0.0)\n  # ${REDIS_PASSWORD} is interpolated from .env; worker.env must carry the same value.\n  redis:\n    image: redis:7-alpine\n    restart: unless-stopped\n    command: [\"redis-server\", \"--requirepass\", \"${REDIS_PASSWORD}\", \"--appendonly\", \"yes\"]\n    ports:\n      - \"127.0.0.1:6379:6379\"\n    volumes:\n      - ./redis:/data\n    healthcheck:\n      test: [\"CMD\", \"redis-cli\", \"-a\", \"${REDIS_PASSWORD}\", \"ping\"]\n      interval: 10s\n      timeout: 3s\n      retries: 5\n\n  # knowledge_base collection, EMBEDDING_DIMS=4096, qdrant-client>=1.17.0,<1.18.0\n  # ${QDRANT_API_KEY:-} is interpolated from .env; worker.env must carry the same value.\n  qdrant:\n    image: qdrant/qdrant:v1.17.0\n    restart: unless-stopped\n    environment:\n      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:-}\n    ports:\n      - \"127.0.0.1:6333:6333\"\n      - \"127.0.0.1:6334:6334\"\n    volumes:\n      - ./qdrant:/qdrant/storage\n    healthcheck:\n      test: [\"CMD-SHELL\", \"timeout 3 bash -c '</dev/tcp/127.0.0.1/6333' || exit 1\"]\n      interval: 10s\n      retries: 5\n\n  # OLLAMA_BASE_URL=http://localhost:11434 in .env.example is for host scripts;\n  # inside the compose network clients must use http://ollama:11434.\n  ollama:\n    image: ollama/ollama:latest\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:11434:11434\"\n    volumes:\n      - ./ollama:/root/.ollama\n\n  # Built from the docker/ context; .dockerignore excludes .env, docker/.env and *.key.\n  # worker.env (copied from worker.env.example) is authoritative for REDIS_PASSWORD,\n  # QDRANT_API_KEY, EMBEDDING_DIMS, COLLECTION_NAME, ARQ_* and LOG_LEVEL. The environment:\n  # block overrides only hostnames and mount paths that must differ in-network, so edits\n  # to worker.env take effect after recreating the worker (Compose environment: wins over env_file).\n  worker:\n    build:\n      context: ./docker\n    env_file:\n      - ./worker.env\n    environment:\n      REDIS_HOST: redis\n      REDIS_PORT: \"6379\"\n      QDRANT_HOST: qdrant\n      QDRANT_PORT: \"6333\"\n      WIKI_PATH: /wiki\n      STATE_DB_PATH: /hermes/state.db\n    volumes:\n      - ./wiki:/wiki:ro\n      - ./hermes:/hermes\n      - ./fabric:/fabric\n    depends_on:\n      redis:\n        condition: service_healthy\n      qdrant:\n        condition: service_healthy\n    restart: unless-stopped",
+    "default_port": 6333,
+    "container_service_name": "worker",
+    "env_vars": [
+      {
+        "name": "REDIS_PASSWORD",
+        "default": "",
+        "description": "Required secret generated with openssl rand -hex 16. The compose file turns it into redis-server --requirepass, and both the arq worker and the Redis healthcheck authenticate with the same value.",
+        "required": true
+      },
+      {
+        "name": "EMBEDDING_DIMS",
+        "default": "4096",
+        "description": "Vector width of the knowledge_base Qdrant collection, pinned to 4096 in both .env.example and worker.env.example and matched to qwen/qwen3-embedding-8b cloud output. It must equal the native output width of whichever backend is active; Ollama takes priority when both backends are set, so changing OLLAMA_EMBEDDING_MODEL requires setting EMBEDDING_DIMS in both files and recreating the collection, otherwise upserts fail Qdrant dimension validation.",
+        "required": true
+      },
+      {
+        "name": "COLLECTION_NAME",
+        "default": "knowledge_base",
+        "description": "Qdrant collection holding wiki chunks and indexed Hermes conversation exchanges, queried with a cosine threshold plus optional FastEmbed BM25 sparse vectors.",
+        "required": true
+      },
+      {
+        "name": "QDRANT_API_KEY",
+        "default": "",
+        "description": "Optional; commented out in .env.example, so the default local install runs Qdrant unauthenticated on 127.0.0.1 only. Setting it makes QDRANT__SERVICE__API_KEY require an api-key header on every request: write the identical value into .env (Compose interpolation for the server) and worker.env (env_file for the client), then recreate both containers. A value in only one file yields a 403.",
+        "required": false
+      },
+      {
+        "name": "OLLAMA_BASE_URL",
+        "default": "http://localhost:11434",
+        "description": "Local embedding endpoint for host scripts, as shipped in .env.example. Ollama takes priority over OpenRouter when both backends are set; inside the worker container loopback is the container itself, so use the compose service name http://ollama:11434 instead.",
+        "required": false
+      },
+      {
+        "name": "ARQ_MAX_JOBS",
+        "default": "10",
+        "description": "Concurrent arq coroutines, active at 10 in worker.env.example. Lower to 2 in worker.env on hosts under 8 GB RAM to avoid OOM kills during the 10-minute session indexing and weekly decay passes. The compose template does not shadow env_file values, so editing worker.env and recreating the worker is enough.",
+        "required": false
+      },
+      {
+        "name": "WIKI_PATH",
+        "default": "/wiki",
+        "description": "Wiki mount path inside the worker container. worker.env.example ships an absolute sample path for a native worker; the compose environment block overrides it to /wiki, mapped read-only from ./wiki for the Vault Curator and Qdrant ingestion scripts.",
+        "required": false
+      },
+      {
+        "name": "STATE_DB_PATH",
+        "default": "/hermes/state.db",
+        "description": "SQLite database with FTS5 session search owned by Hermes. .env.example uses a host path and worker.env.example ships an absolute sample path; the compose override points at /hermes/state.db on the ./hermes bind mount. v0.4.0 leaves Hermes' tables to Hermes and runs hermes sessions repair instead of copying a stale schema.",
+        "required": true
+      },
+      {
+        "name": "OLLAMA_EMBEDDING_MODEL",
+        "default": "nomic-embed-text",
+        "description": "Model served by Ollama for host-side embeddings; this is the literal default in .env.example, while the v0.4.0 README recommends the multilingual qwen3-embedding:0.6b instead because nomic-embed-text could not separate related from unrelated Portuguese text. Its 768-wide output does not match EMBEDDING_DIMS=4096, so changing this variable also means aligning EMBEDDING_DIMS in both env files and recreating the Qdrant collection.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "# Memory OS publishes nothing on 0.0.0.0; Caddy is the only ingress.\n# Only Qdrant REST 6333 is proxied; gRPC 6334, Redis 6379 and Ollama 11434 stay loopback-only.\n# Set the identical QDRANT_API_KEY in .env and worker.env before exposing this, so\n# QDRANT__SERVICE__API_KEY requires an api-key header on every request.\nmemory.example.com {\n  encode gzip\n  reverse_proxy 127.0.0.1:6333\n  log {\n    output file /var/log/caddy/memory-os-qdrant.log\n  }\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Pin v0.4.0 and generate real credentials",
+      "description": "Clone the verified release tag, copy both environment templates and write one identical REDIS_PASSWORD into each, because .env feeds Compose interpolation and worker.env feeds the arq container through env_file. If you enable QDRANT_API_KEY, put the identical value in both files as well. Create the relative bind-mount directories the compose volumes expect.",
+      "commands": "git clone --branch v0.4.0 --depth 1 https://github.com/ClaudioDrews/memory-os.git\ncd memory-os\ncp .env.example .env\ncp worker.env.example worker.env\nREDIS_PASSWORD=$(openssl rand -hex 16)\nsed -i \"s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=$REDIS_PASSWORD|\" .env worker.env\ngrep '^REDIS_PASSWORD=' .env worker.env | cut -d= -f1\nmkdir -p wiki hermes fabric redis qdrant ollama"
+    },
+    {
+      "step_title": "2. Build the worker and start the loopback-only stack",
+      "description": "Save the compose template above as docker-compose.yml in the repository root, then bring up Redis, Qdrant, Ollama and the arq worker built from the ./docker context. Every published port is bound to 127.0.0.1 and Caddy is the only ingress. The worker's environment block overrides only in-network hostnames and mount paths, leaving worker.env authoritative for ARQ_*, EMBEDDING_DIMS and credentials. Set QDRANT_API_KEY identically in .env and worker.env before the first start if the api-key header must be enforced.",
+      "commands": "docker compose config --quiet\ndocker compose config | grep -E 'REDIS_HOST|QDRANT_HOST|published:'\ndocker compose up -d --build\ndocker compose ps\ndocker compose logs -f worker --tail=80"
+    },
+    {
+      "step_title": "3. Create the 4096-dimension Qdrant collection",
+      "description": "EMBEDDING_DIMS=4096 must match both the active embedding model's output width and the COLLECTION_NAME=knowledge_base schema. A mismatch only surfaces on the first upsert, so create the collection explicitly with cosine distance before ingesting the vault wiki. The api-key header is harmless when QDRANT_API_KEY is left empty and Qdrant runs unauthenticated.",
+      "commands": "QDRANT_API_KEY=$(grep -E '^QDRANT_API_KEY=' .env | cut -d= -f2-)\ncurl -sS -X PUT \"http://127.0.0.1:6333/collections/knowledge_base\" \\\n  -H \"Content-Type: application/json\" -H \"api-key: ${QDRANT_API_KEY}\" \\\n  -d '{\"vectors\":{\"size\":4096,\"distance\":\"Cosine\"}}'\ncurl -sS -H \"api-key: ${QDRANT_API_KEY}\" http://127.0.0.1:6333/collections/knowledge_base | python3 -m json.tool"
+    },
+    {
+      "step_title": "4. Pull the local embedding model and run the installer",
+      "description": "Ollama takes priority over the OpenRouter embedding endpoint when both are configured, and v0.4.0 recommends the multilingual qwen3-embedding:0.6b over the nomic-embed-text default in .env.example. Probe the model's native vector width: if it differs from the pinned EMBEDDING_DIMS=4096, align EMBEDDING_DIMS in both env files and recreate the knowledge_base collection at the measured size (or comment out OLLAMA_BASE_URL and stay on the 4096-wide qwen/qwen3-embedding-8b cloud backend). Then run setup.sh to install the Hermes plugin, the holographic fact provider, the profile thresholds and the cron/systemd units.",
+      "commands": "docker compose exec ollama ollama pull qwen3-embedding:0.6b\nsed -i 's|^OLLAMA_EMBEDDING_MODEL=.*|OLLAMA_EMBEDDING_MODEL=qwen3-embedding:0.6b|' .env\ncurl -sS http://127.0.0.1:11434/api/tags | python3 -m json.tool\nDIMS=$(curl -sS http://127.0.0.1:11434/api/embed -d '{\"model\":\"qwen3-embedding:0.6b\",\"input\":\"dim probe\"}' | python3 -c \"import json,sys; print(len(json.load(sys.stdin)['embeddings'][0]))\")\necho \"measured native dims: $DIMS; collection was created at 4096\"\nif [ \"$DIMS\" != \"4096\" ]; then\n  sed -i \"s|^EMBEDDING_DIMS=.*|EMBEDDING_DIMS=$DIMS|\" .env worker.env\n  curl -sS -X DELETE http://127.0.0.1:6333/collections/knowledge_base\n  curl -sS -X PUT http://127.0.0.1:6333/collections/knowledge_base -H 'Content-Type: application/json' -d \"{\\\"vectors\\\":{\\\"size\\\":$DIMS,\\\"distance\\\":\\\"Cosine\\\"}}\"\nfi\ndocker compose up -d --force-recreate worker\ngrep -E '^EMBEDDING_DIMS=' .env worker.env\n./setup.sh"
+    },
+    {
+      "step_title": "5. Verify health, queue and memory headroom",
+      "description": "Confirm the Qdrant REST endpoint, authenticated Redis broker, arq consumer, effective in-network hostnames and the SQLite FTS5 session database, then watch resident memory across the first 10-minute indexing pass before declaring the node production-ready.",
+      "commands": "REDIS_PASSWORD=$(grep -E '^REDIS_PASSWORD=' .env | cut -d= -f2-)\ncurl -sS http://127.0.0.1:6333/healthz\ndocker compose exec redis redis-cli -a \"$REDIS_PASSWORD\" ping\ndocker compose exec redis redis-cli -a \"$REDIS_PASSWORD\" info clients\ndocker compose exec worker printenv REDIS_HOST REDIS_PORT QDRANT_HOST QDRANT_PORT EMBEDDING_DIMS\ndocker compose logs worker --tail=40 | grep -i -E 'arq|qdrant|embedding'\nsqlite3 ./hermes/state.db \"PRAGMA table_info(sessions);\" | head\ndocker stats --no-stream\ndmesg -T | grep -i -E 'oom|killed process' | tail -n 10"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "redis.exceptions.AuthenticationError: WRONGPASS invalid username-password pair or user is disabled.",
+      "cause": "REDIS_PASSWORD in .env and worker.env drifted, or the value was exported only in the launching shell. Compose interpolates ${REDIS_PASSWORD} from .env into redis-server --requirepass and the Redis healthcheck, while the arq worker reads its copy from worker.env through env_file; both must be byte-identical.",
+      "fix_commands": "REDIS_PASSWORD=$(openssl rand -hex 16)\nsed -i \"s|^REDIS_PASSWORD=.*|REDIS_PASSWORD=$REDIS_PASSWORD|\" .env worker.env\ngrep '^REDIS_PASSWORD=' .env worker.env | cut -d= -f1\ndocker compose config --quiet\ndocker compose up -d --force-recreate redis worker\ndocker compose exec redis redis-cli -a \"$REDIS_PASSWORD\" ping"
+    },
+    {
+      "error_signature": "qdrant_client.http.exceptions.UnexpectedResponse: Unexpected Response: 403 (Forbidden), Must provide api-key",
+      "cause": "QDRANT_API_KEY is commented out in .env.example by default. Setting it in .env makes Compose interpolate ${QDRANT_API_KEY:-} into QDRANT__SERVICE__API_KEY on the qdrant container, but the worker reads its own QDRANT_API_KEY from worker.env through env_file. A value present in only one file, or exported only in the launching shell, leaves the client sending the old empty header while the server enforces the api-key requirement.",
+      "fix_commands": "grep -n 'QDRANT_API_KEY=' .env worker.env | cut -d= -f1\nQDRANT_API_KEY=$(grep -E '^QDRANT_API_KEY=' .env | cut -d= -f2-)\ngrep -v '^QDRANT_API_KEY=' worker.env > worker.env.tmp && printf 'QDRANT_API_KEY=%s\\n' \"$QDRANT_API_KEY\" >> worker.env.tmp && mv worker.env.tmp worker.env\ndocker compose config --quiet\ndocker compose up -d --force-recreate qdrant worker\ncurl -sS -H \"api-key: ${QDRANT_API_KEY}\" http://127.0.0.1:6333/collections\ndocker compose logs worker --tail=40 | grep -i -E '403|api-key'"
+    },
+    {
+      "error_signature": "Validation error in point: Wrong input: Vector inserting error: expected dim: 4096, actual dim: 768",
+      "cause": "OLLAMA_EMBEDDING_MODEL=nomic-embed-text (768-wide output) is still the .env.example default while EMBEDDING_DIMS=4096 and the knowledge_base collection were created for 4096-wide Qwen3 output. Ollama takes priority over OpenRouter when both backends are set, so editing EMBEDDING_MODEL in worker.env alone does not fix the upsert, and the v0.4.0 README only swaps the local one-liner to qwen3-embedding:0.6b without changing the pinned width. Either measure the local model's native width, align EMBEDDING_DIMS in both env files and recreate the collection, or comment out OLLAMA_BASE_URL so the 4096-wide qwen/qwen3-embedding-8b cloud backend takes over.",
+      "fix_commands": "docker compose exec ollama ollama pull qwen3-embedding:0.6b\nsed -i 's|^OLLAMA_EMBEDDING_MODEL=.*|OLLAMA_EMBEDDING_MODEL=qwen3-embedding:0.6b|' .env\nDIMS=$(curl -sS http://127.0.0.1:11434/api/embed -d '{\"model\":\"qwen3-embedding:0.6b\",\"input\":\"dim probe\"}' | python3 -c \"import json,sys; print(len(json.load(sys.stdin)['embeddings'][0]))\")\necho \"measured native dims: $DIMS\"\nsed -i \"s|^EMBEDDING_DIMS=.*|EMBEDDING_DIMS=$DIMS|\" .env worker.env\ncurl -sS -X DELETE http://127.0.0.1:6333/collections/knowledge_base\ncurl -sS -X PUT http://127.0.0.1:6333/collections/knowledge_base -H 'Content-Type: application/json' -d \"{\\\"vectors\\\":{\\\"size\\\":$DIMS,\\\"distance\\\":\\\"Cosine\\\"}}\"\ndocker compose up -d --force-recreate worker\ndocker compose exec worker printenv EMBEDDING_DIMS COLLECTION_NAME"
+    },
+    {
+      "error_signature": "redis.exceptions.ConnectionError: Error 111 connecting to 127.0.0.1:6379. Connection refused.",
+      "cause": "worker.env.example ships REDIS_HOST=127.0.0.1 and QDRANT_HOST=127.0.0.1 for a native worker running on the host. Inside the worker container loopback is the container itself, so the compose environment overrides must point at the redis and qdrant service names on the internal network; if those overrides were removed or mistyped, the worker falls back to its own loopback.",
+      "fix_commands": "docker compose config | grep -E 'REDIS_HOST|QDRANT_HOST|REDIS_PORT|QDRANT_PORT'\ndocker compose exec worker printenv REDIS_HOST QDRANT_HOST REDIS_PORT QDRANT_PORT\ndocker compose exec worker python -c \"import socket; print(socket.gethostbyname('redis'), socket.gethostbyname('qdrant'))\"\ngrep -E '^REDIS_HOST=|^QDRANT_HOST=' worker.env\ndocker compose up -d --force-recreate worker\ndocker compose logs worker --tail=40 | grep -i -E 'arq|connection refused'"
+    },
+    {
+      "error_signature": "worker exited with code 137 (SIGKILL / OOMKilled) during the 10-minute session index pass",
+      "cause": "ARQ_MAX_JOBS=10 concurrent coroutines each allocate 4096-dimension float batches, FastEmbed ONNX sparse vectors and qdrant-client payloads while Qdrant rebuilds HNSW links during the 10-minute session index pass. On a 2 GB host the kernel OOM killer takes the arq worker or Qdrant, and failed wiki ingestions accumulate in the HERMES_DLQ_PATH DLQ file. worker.env is authoritative for ARQ_* because the compose environment block does not shadow it.",
+      "fix_commands": "free -m && dmesg -T | grep -i -E 'oom|killed process' | tail -n 10\ncat /sys/fs/cgroup/memory.events 2>/dev/null || true\nsed -i 's|^ARQ_MAX_JOBS=.*|ARQ_MAX_JOBS=2|' worker.env\nsed -i 's|^# ICARUS_SPARSE_QUERY_ENABLED=.*|ICARUS_SPARSE_QUERY_ENABLED=0|' .env\ndocker compose up -d --force-recreate worker\ndocker compose exec worker printenv ARQ_MAX_JOBS ARQ_JOB_TIMEOUT ARQ_KEEP_RESULT\ndocker stats --no-stream"
+    },
+    {
+      "error_signature": "sqlite3.OperationalError: unable to open database file (or no such table: sessions)",
+      "cause": "STATE_DB_PATH still points at the sample /absolute/path/to/hermes-profile/state.db from worker.env.example, the ./hermes bind mount is missing, or Hermes has not created its FTS5 state.db yet. v0.4.0 deliberately leaves Hermes' tables to Hermes and runs hermes sessions repair instead of copying an old schema the Hermes CLI refuses.",
+      "fix_commands": "mkdir -p ./hermes && ls -la ./hermes\ndocker compose exec worker printenv STATE_DB_PATH WIKI_PATH\nsed -i 's|^STATE_DB_PATH=.*|STATE_DB_PATH=/hermes/state.db|' worker.env\nhermes sessions repair\nsqlite3 ./hermes/state.db \"PRAGMA integrity_check;\"\ndocker compose restart worker"
+    },
+    {
+      "error_signature": "httpx.ConnectError: All connection attempts failed (http://localhost:11434/api/embed)",
+      "cause": "OLLAMA_BASE_URL=http://localhost:11434 from .env.example is written for host scripts, not for clients inside the worker container, where loopback is the container itself. Query-time embedding requests block prompt construction, so EMBEDDING_REQUEST_TIMEOUT=30 and EMBEDDING_REQUEST_RETRIES=1 only cushion the failure before Icarus emits ICARUS_MEMORY_DEGRADED_WARNING and falls back to lexical and session memory.",
+      "fix_commands": "curl -sS http://127.0.0.1:11434/api/tags\ndocker compose exec worker python -c \"import socket; print('ollama resolves to', socket.gethostbyname('ollama'))\"\ndocker compose exec worker python -c \"import httpx; print(httpx.get('http://ollama:11434/api/tags').status_code)\"\ngrep -n 'OLLAMA_BASE_URL' .env worker.env\ndocker compose logs ollama --tail=30\ndocker compose up -d --force-recreate worker"
+    }
+  ],
+  "architecture_notes": "Memory OS has no central API server and no Dockerfile or Compose file at the repository root (has_dockerfile=false, has_compose=false, exposed_ports=[]). The Python control plane is a set of host scripts (requirements.txt pins requests>=2.31.0, aiohttp>=3.9.0, arq>=0.28.0, redis>=5.0.0, python-dotenv>=1.0.0, pyyaml>=6.0, qdrant-client>=1.17.0,<1.18.0, httpx>=0.27.0, fastembed>=0.4.0), a Docker build context under docker/, cron/systemd units, and the Hermes Agent plugin installed by setup.sh. This template is therefore an operator-authored deployment, not a copied upstream manifest: every image and port is chosen to match the detected services redis, qdrant and ollama and the values in worker.env.example (REDIS_HOST=127.0.0.1, REDIS_PORT=6379, QDRANT_HOST=127.0.0.1, QDRANT_PORT=6333) and .env.example (OLLAMA_BASE_URL=http://localhost:11434). Qdrant REST is the only externally proxied surface, on 6333; gRPC 6334, Redis 6379 and Ollama 11434 stay loopback-only.\n\nFour resident consumers dominate memory. First, the arq worker: with ARQ_MAX_JOBS=10, ARQ_JOB_TIMEOUT=300 and ARQ_KEEP_RESULT=3600, up to ten concurrent coroutines each hold embedding batches, ONNX sparse vectors from FastEmbed and qdrant-client payloads, reaching roughly 1.2-1.8 GB under a vault backfill. Redis holds the queue and job results; its RSS stays near 100-250 MB with --appendonly yes, though an AOF rewrite adds a short copy-on-write spike. Third, Qdrant owns knowledge_base: at EMBEDDING_DIMS=4096 and float32 storage one point is 16,384 bytes before HNSW graph edges, payload indices and sparse BM25 vectors, so 100,000 chunks mean roughly 1.6 GB of raw vectors plus 0.3-0.6 GB of index overhead. The 1.4 GB vector_index slice of the 4.0 GB breakdown covers the resident HNSW and payload set of a small vault; a six-figure collection leans on mmap and page cache and belongs on the 8 GB tier with NVMe, not on the 4 GB floor. Fourth, optional Ollama keeps a local embedding model resident at roughly 0.5-1.0 GB; ICARUS_SPARSE_QUERY_ENABLED=0 drops the FastEmbed subprocess when the Hermes runtime lacks it. Every figure above assumes the pinned 4096-wide worst case; a narrower local model shrinks the raw-vector term proportionally, so the 4 GB floor stays conservative. That is why base_vcpu=2 is the floor: the worker, HNSW rebuilds, ONNX sparse encoding and model inference all contend for CPU.\n\nConcrete failure modes follow from that shape. (1) Queue spikes: the worker indexes Hermes session history every 10 minutes, closes exchanges after a later user message or a 10-minute idle gap, redacts secrets in known formats, and removes points for deleted, hidden or archived conversations; weekly decay scans and monthly near-duplicate reports add batch load. On a 2 GB host the kernel OOM killer takes the arq worker or Qdrant during an HNSW rebuild (exit 137), and failed wiki ingestions accumulate in HERMES_DLQ_PATH for dlq_manager.py. Cap ARQ_MAX_JOBS in worker.env, keep Qdrant on NVMe, and reserve at least 0.5 GB of OS headroom for page cache and the Docker daemon. (2) Split-brain auth: Compose interpolates ${REDIS_PASSWORD} and ${QDRANT_API_KEY:-} from .env, while the worker reads its credentials from worker.env through env_file. A value written into only one file, or exported only in the launching shell, yields redis.exceptions.AuthenticationError WRONGPASS or Qdrant 403 Must provide api-key; Compose environment: must not shadow the env_file values that operators tune. (3) Dimension drift: .env.example ships OLLAMA_EMBEDDING_MODEL=nomic-embed-text alongside EMBEDDING_DIMS=4096 and COLLECTION_NAME=knowledge_base, and Ollama takes priority over OpenRouter when both backends are set. Any model whose native output width differs from the collection produces 'expected dim: 4096' on the first upsert, which is why the deployment creates the collection explicitly with cosine distance and probes the local model's width before changing EMBEDDING_DIMS. (4) Loopback networking: worker.env.example sets REDIS_HOST and QDRANT_HOST to 127.0.0.1 for a native worker, but inside the container loopback is the container itself, so the overrides must name the redis, qdrant and ollama services; otherwise Error 111 connection refused or httpx.ConnectError appears and ICARUS_MEMORY_DEGRADED_WARNING surfaces to the user. Query-time embedding blocks prompt construction, so EMBEDDING_REQUEST_TIMEOUT=30 and EMBEDDING_REQUEST_RETRIES=1 only cushion the failure before Icarus falls back to lexical and session memory. (5) State drift: the installer now leaves Hermes' tables to Hermes and runs hermes sessions repair, and setup.sh ends with a failed summary if the hermes CLI is absent from PATH, ~/.local/bin or the Hermes home; an invalid number in .env breaks the plugin import, and any Hermes environment sync can strip the plugin's declared dependencies, so verify them after an upgrade.\n\nPersistence is split and must be backed up together: the ./qdrant storage volume, the Redis AOF in ./redis, STATE_DB_PATH pointing at a SQLite FTS5 state.db owned by Hermes, the ./wiki and ./fabric vault directories, HERMES_DLQ_PATH (wiki_ingest_failures.json), HERMES_LOGS_DIR and the JSONL telemetry logs including TELEMETRY_LOG_PATH. Stop the worker first so the arq result store is quiescent, use sqlite3 .backup rather than copying a live database, and archive the directories with tar; keep .env and worker.env outside the archive because .dockerignore excludes them from the build context for exactly that reason.",
+  "faqs": [
+    {
+      "question": "Does Memory OS require an NVIDIA GPU to run its embedding and extraction pipeline?",
+      "answer": "No. requires_gpu is false: FastEmbed runs ONNX sparse encoders on CPU and qwen3-embedding:0.6b served by Ollama occupies roughly 0.5-1.0 GB of system RAM. The gpu_vram_tiers matter only if you replace the API chat backend with a local Q4 model through ICARUS_ENDPOINT or OPENROUTER_MODEL: 6 GB for 7b, 10 GB for 14b, 22 GB for 32b and 44 GB for 70b. Cloud extraction is inexpensive by comparison; the cheapest model in the December 2026 OpenRouter snapshot, mistralai/mistral-nemo, blends to $0.0293 per million tokens."
+    },
+    {
+      "question": "Why is 4 GB the minimum RAM floor when the repository ships no web frontend?",
+      "answer": "Because memory is consumed by stateful engines, not HTTP workers. The 4.0 GB breakdown is 1.5 GB app core (arq worker, host scripts, Hermes plugin, ONNX runtime), 0.6 GB database cache (Redis broker plus SQLite FTS5 page cache), 1.4 GB vector index (Qdrant HNSW and payloads) and 0.5 GB OS headroom. Each 4096-dimension float32 point costs 16 KB before graph links, so 100,000 chunks already exceed 1.6 GB of raw vectors. Add 0.8 GB per 10 additional Hermes profiles. Fully local embeddings plus sparse BM25 queries push the comfortable tier to 8 GB."
+    },
+    {
+      "question": "Can I use OpenRouter embeddings instead of Ollama, and what happens when both are configured?",
+      "answer": "Yes. Ollama takes priority when both backends are set, so first comment out OLLAMA_BASE_URL in .env to hand control to the cloud path. Then set OPENROUTER_API_KEY, EMBEDDING_API_BASE=https://openrouter.ai/api/v1, EMBEDDING_MODEL=qwen/qwen3-embedding-8b and EMBEDDING_DIMS=4096 in worker.env (all four keys exist in worker.env.example), with EMBEDDING_REQUEST_TIMEOUT=30 and EMBEDDING_REQUEST_RETRIES=1 in .env because query-time embedding blocks prompt construction. If FastEmbed is absent from the Hermes runtime, ICARUS_SPARSE_QUERY_ENABLED=0 makes Qdrant retrieval dense-only, and the lexical fallback still runs when Qdrant or the embedding endpoint is down."
+    },
+    {
+      "question": "What is persisted, and how should I back it up before upgrading past v0.4.0?",
+      "answer": "Six artifacts must be captured together: the ./qdrant storage volume, the Redis AOF in ./redis, SQLite FTS5 ./hermes/state.db, the ./wiki and ./fabric vault directories, HERMES_DLQ_PATH (wiki_ingest_failures.json), and the JSONL telemetry logs under HERMES_LOGS_DIR. Stop the worker first so the arq result store is quiescent, use sqlite3 .backup rather than copying a live database, archive the directories with tar, and keep .env and worker.env outside the archive because they hold REDIS_PASSWORD and OPENROUTER_API_KEY."
+    },
+    {
+      "question": "What does the arq/Redis queue actually do, and why does RAM spike every ten minutes?",
+      "answer": "The worker indexes Hermes session history into Qdrant every 10 minutes: each user message with the replies that follow it, closed when a later user message follows a reply or 10 minutes after its last message, with secrets redacted from text and title. Edited replies replace stale points and deleted, hidden or archived conversations leave the index. Job bookkeeping uses ARQ_JOB_TIMEOUT=300 and ARQ_KEEP_RESULT=3600 with ARQ_MAX_JOBS=10, while weekly decay scans and monthly near-duplicate reports add further batches. Failed wiki ingestions land in the DLQ file for dlq_manager.py to report."
+    },
+    {
+      "question": "Is it safe to expose the Qdrant REST port through the Caddy reverse proxy?",
+      "answer": "Only with authentication. The compose template binds 6333, 6334, 6379 and 11434 to 127.0.0.1, so Caddy terminating TLS on memory.example.com and forwarding to 127.0.0.1:6333 is the single ingress; gRPC 6334 is not proxied. Set QDRANT_API_KEY identically in .env (which interpolates QDRANT__SERVICE__API_KEY on the server) and worker.env (which the client reads through env_file) before doing this, then recreate both containers: Qdrant requires an api-key header on every request. Keep Redis and Ollama unpublished externally, and never serve the Qdrant dashboard without that header, since the collection contains indexed conversation history."
+    },
+    {
+      "question": "What would the managed SaaS equivalent of these detected services cost?",
+      "answer": "Approximately $39/month for comparable capacity: a small managed Qdrant Cloud cluster around $25, a Redis Cloud instance around $7, and an always-on 1 vCPU worker VM around $7, plus OpenRouter embedding tokens on a pay-per-use basis. That excludes the Hermes Agent host itself and any chat model spend. Self-hosting therefore saves cash but transfers responsibility for systemd timers, cron rewrites, SQLite repair, HNSW rebuilds and DLQ cleanup to you, which is the real trade-off at this scale."
+    }
+  ]
+}
