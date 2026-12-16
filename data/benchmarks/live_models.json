@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-15T09:19:36+00:00",
+  "updated_at": "2026-12-16T11:53:56+00:00",
   "probe_origin": "US Runner (GitHub Actions / Direct HTTPS)",
   "provider_probes": [
     {
@@ -8,7 +8,7 @@
       "region_hint": "US-Anycast (Cloudflare)",
       "http_status": 200,
       "reachable": true,
-      "us_probe_latency_ms": 70.3
+      "us_probe_latency_ms": 66.2
     },
     {
       "provider": "Groq",
@@ -16,7 +16,7 @@
       "region_hint": "US-West / Global Edge",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 133.0
+      "us_probe_latency_ms": 79.7
     },
     {
       "provider": "Together AI",
@@ -24,7 +24,7 @@
       "region_hint": "US-West",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 119.4
+      "us_probe_latency_ms": 184.1
     },
     {
       "provider": "Fireworks AI",
@@ -32,7 +32,7 @@
       "region_hint": "US-Multi",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 17.4
+      "us_probe_latency_ms": 49.8
     },
     {
       "provider": "Anthropic",
@@ -40,7 +40,7 @@
       "region_hint": "US-East / Edge",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 76.3
+      "us_probe_latency_ms": 125.4
     },
     {
       "provider": "OpenAI",
@@ -48,7 +48,7 @@
       "region_hint": "US-Multi",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 112.7
+      "us_probe_latency_ms": 96.1
     }
   ],
   "model_count": 30,
@@ -154,16 +154,6 @@
       "is_open_weight": true
     },
     {
-      "id": "deepseek/deepseek-v4.1-flash-1214",
-      "name": "DeepSeek: DeepSeek V4.1 Flash 1214",
-      "provider": "deepseek",
-      "context_length": 1048576,
-      "input_per_1m_usd": 0.018,
-      "output_per_1m_usd": 0.2,
-      "blended_per_1m_usd": 0.0635,
-      "is_open_weight": true
-    },
-    {
       "id": "deepseek/deepseek-v4.1-flash-1017:batch",
       "name": "DeepSeek: DeepSeek V4.1 Flash 1017 (batch)",
       "provider": "deepseek",
@@ -210,6 +200,16 @@
       "context_length": 262144,
       "input_per_1m_usd": 0.075,
       "output_per_1m_usd": 0.075,
+      "blended_per_1m_usd": 0.075,
+      "is_open_weight": true
+    },
+    {
+      "id": "google/gemma-3-12b-it",
+      "name": "Google: Gemma 3 12B",
+      "provider": "google",
+      "context_length": 131072,
+      "input_per_1m_usd": 0.05,
+      "output_per_1m_usd": 0.15,
       "blended_per_1m_usd": 0.075,
       "is_open_weight": true
     },
