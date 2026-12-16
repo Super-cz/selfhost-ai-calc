@@ -32,7 +32,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 - [dify vs skillhub](https://super-cz.github.io/selfhost-ai-calc/comparisons/dify-vs-skillhub/) — RAM, GPU & TCO Matrix
 - [open-webui vs skillhub](https://super-cz.github.io/selfhost-ai-calc/comparisons/open-webui-vs-skillhub/) — RAM, GPU & TCO Matrix
 
-## Latest Daily LLM API Benchmark Snapshot (`2026-12-15`)
+## Latest Daily LLM API Benchmark Snapshot (`2026-12-16`)
 
 | Model ID | Input / 1M Tokens | Output / 1M Tokens | Context Window |
 | :--- | ---: | ---: | ---: |
