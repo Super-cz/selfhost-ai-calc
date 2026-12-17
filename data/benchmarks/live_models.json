@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-16T11:53:56+00:00",
+  "updated_at": "2026-12-17T06:27:42+00:00",
   "probe_origin": "US Runner (GitHub Actions / Direct HTTPS)",
   "provider_probes": [
     {
@@ -8,7 +8,7 @@
       "region_hint": "US-Anycast (Cloudflare)",
       "http_status": 200,
       "reachable": true,
-      "us_probe_latency_ms": 66.2
+      "us_probe_latency_ms": 139.3
     },
     {
       "provider": "Groq",
@@ -16,7 +16,7 @@
       "region_hint": "US-West / Global Edge",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 79.7
+      "us_probe_latency_ms": 43.6
     },
     {
       "provider": "Together AI",
@@ -24,7 +24,7 @@
       "region_hint": "US-West",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 184.1
+      "us_probe_latency_ms": 43.7
     },
     {
       "provider": "Fireworks AI",
@@ -32,7 +32,7 @@
       "region_hint": "US-Multi",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 49.8
+      "us_probe_latency_ms": 10.6
     },
     {
       "provider": "Anthropic",
@@ -40,7 +40,7 @@
       "region_hint": "US-East / Edge",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 125.4
+      "us_probe_latency_ms": 123.8
     },
     {
       "provider": "OpenAI",
@@ -48,7 +48,7 @@
       "region_hint": "US-Multi",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 96.1
+      "us_probe_latency_ms": 118.2
     }
   ],
   "model_count": 30,
@@ -74,6 +74,16 @@
       "is_open_weight": true
     },
     {
+      "id": "qwen/qwen4-35b-a3b",
+      "name": "Qwen: Qwen4 35B A3B",
+      "provider": "qwen",
+      "context_length": 1048576,
+      "input_per_1m_usd": 0.02,
+      "output_per_1m_usd": 0.15,
+      "blended_per_1m_usd": 0.0525,
+      "is_open_weight": true
+    },
+    {
       "id": "google/gemma-4-26b-a4b-it:tee",
       "name": "Google: Gemma 4 26B A4B  (TEE)",
       "provider": "google",
@@ -81,16 +91,6 @@
       "input_per_1m_usd": 0.032,
       "output_per_1m_usd": 0.117,
       "blended_per_1m_usd": 0.0533,
-      "is_open_weight": true
-    },
-    {
-      "id": "qwen/qwen4-35b-a3b",
-      "name": "Qwen: Qwen4 35B A3B",
-      "provider": "qwen",
-      "context_length": 1048576,
-      "input_per_1m_usd": 0.024,
-      "output_per_1m_usd": 0.144,
-      "blended_per_1m_usd": 0.054,
       "is_open_weight": true
     },
     {
@@ -184,6 +184,16 @@
       "is_open_weight": true
     },
     {
+      "id": "deepseek/deepseek-v4.1-flash-1214:batch",
+      "name": "DeepSeek: DeepSeek V4.1 Flash 1214 (batch)",
+      "provider": "deepseek",
+      "context_length": 1048576,
+      "input_per_1m_usd": 0.05,
+      "output_per_1m_usd": 0.15,
+      "blended_per_1m_usd": 0.075,
+      "is_open_weight": true
+    },
+    {
       "id": "deepseek/deepseek-v4.1-flash:batch",
       "name": "DeepSeek: DeepSeek V4.1 Flash (batch)",
       "provider": "deepseek",
@@ -200,16 +210,6 @@
       "context_length": 262144,
       "input_per_1m_usd": 0.075,
       "output_per_1m_usd": 0.075,
-      "blended_per_1m_usd": 0.075,
-      "is_open_weight": true
-    },
-    {
-      "id": "google/gemma-3-12b-it",
-      "name": "Google: Gemma 3 12B",
-      "provider": "google",
-      "context_length": 131072,
-      "input_per_1m_usd": 0.05,
-      "output_per_1m_usd": 0.15,
       "blended_per_1m_usd": 0.075,
       "is_open_weight": true
     },
