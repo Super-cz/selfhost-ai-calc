@@ -1,0 +1,180 @@
+{
+  "slug": "shopkeeper-agent",
+  "title": "Shopkeeper-Agent Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "didilili/shopkeeper-agent",
+  "repo_url": "https://github.com/didilili/shopkeeper-agent",
+  "category": "RAG & Vector DB",
+  "updated_at": "2026-12-17",
+  "verified_version": "main",
+  "stars_snapshot": 610,
+  "license": "MIT",
+  "summary": "Shopkeeper-Agent is a Python 3.14 LangGraph NL2SQL agent that chains FastAPI, a MySQL metadata store and teaching warehouse, Qdrant semantic retrieval over fields and metrics, Elasticsearch full-text search over real column values, and a Text Embeddings Inference server holding BAAI/bge-large-zh-v1.5, then streams SQL generation, validation, correction, execution and results to a React frontend over SSE. No GitHub release tag is published, so this guide is verified against the main branch (pyproject.toml version 0.1.0) with the only real credential in .env.example, LLM_API_KEY.",
+  "verdict_150w": "Self-host shopkeeper-agent only if you want to study a full LangGraph NL2SQL pipeline end to end or must keep Chinese e-commerce warehouse metadata on your own disks. It is a six-process data stack, not a chatbot: FastAPI and LangGraph are a small fraction of the footprint next to MySQL's authoritative table, column, metric and warehouse metadata, Qdrant's field and metric vectors, Elasticsearch's real-value full-text index, and the TEI server holding BAAI/bge-large-zh-v1.5. Budget 8 GB RAM, 4 vCPU and 60 GB NVMe as a hard floor, with 16 GB for concurrent SSE sessions; 4 GB nodes die during the metadata knowledge-base build. If you only need answers, managed MySQL, Elastic Cloud, Qdrant Cloud and a hosted embedding endpoint cost about $89/mo and remove the toil. The primary trade-off is memory contention, not CPU: the Elasticsearch JVM heap plus resident embedding weights leave almost no headroom, so a bulk indexing job or an unbounded SQL result set invites the OOM killer. Pin ES_JAVA_OPTS, run one Uvicorn worker, and finish indexing before you expose port 8000.",
+  "hardware_profile": {
+    "base_ram_gb": 8.0,
+    "per_10_users_ram_gb": 1.2,
+    "base_vcpu": 4,
+    "base_disk_gb": 60,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 2.0,
+      "database_cache": 2.6,
+      "vector_index": 2.2,
+      "os_headroom": 1.2
+    },
+    "saas_cloud_equivalent_usd_mo": 89.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  mysql:\n    image: mysql:8.0\n    restart: unless-stopped\n    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --innodb-buffer-pool-size=256M\n    environment:\n      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-shopkeeper_local_pw}\n      MYSQL_DATABASE: shopkeeper\n    volumes:\n      - mysql_data:/var/lib/mysql\n      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro\n    ports:\n      - \"127.0.0.1:3306:3306\"\n    healthcheck:\n      test: [\"CMD\", \"mysqladmin\", \"ping\", \"-h\", \"127.0.0.1\", \"-uroot\", \"-p${MYSQL_ROOT_PASSWORD:-shopkeeper_local_pw}\"]\n      interval: 10s\n      retries: 12\n\n  elasticsearch:\n    image: docker.elastic.co/elasticsearch/elasticsearch:8.16.1\n    restart: unless-stopped\n    environment:\n      discovery.type: single-node\n      xpack.security.enabled: \"false\"\n      ES_JAVA_OPTS: \"-Xms1g -Xmx1g\"\n    ulimits:\n      memlock:\n        soft: -1\n        hard: -1\n    volumes:\n      - es_data:/usr/share/elasticsearch/data\n    ports:\n      - \"127.0.0.1:9200:9200\"\n    healthcheck:\n      test: [\"CMD-SHELL\", \"curl -fs http://127.0.0.1:9200/_cluster/health || exit 1\"]\n      interval: 10s\n      retries: 20\n\n  qdrant:\n    image: qdrant/qdrant:v1.12.1\n    restart: unless-stopped\n    volumes:\n      - qdrant_data:/qdrant/storage\n    ports:\n      - \"127.0.0.1:6333:6333\"\n      - \"127.0.0.1:6334:6334\"\n\n  tei:\n    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.7\n    restart: unless-stopped\n    command: --model-id BAAI/bge-large-zh-v1.5 --port 80\n    volumes:\n      - hf_cache:/data\n    ports:\n      - \"127.0.0.1:8080:80\"\n    healthcheck:\n      test: [\"CMD-SHELL\", \"curl -fs http://127.0.0.1:80/health || exit 1\"]\n      interval: 15s\n      retries: 20\n\n  app:\n    build:\n      context: .\n      dockerfile: Dockerfile\n    restart: unless-stopped\n    env_file: .env\n    environment:\n      LLM_API_KEY: ${LLM_API_KEY}\n      MYSQL_HOST: mysql\n      MYSQL_PORT: \"3306\"\n      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-shopkeeper_local_pw}\n      QDRANT_URL: http://qdrant:6333\n      ELASTICSEARCH_URL: http://elasticsearch:9200\n      TEI_EMBEDDING_URL: http://tei:80\n    command: [\"uv\", \"run\", \"python\", \"main.py\"]\n    ports:\n      - \"127.0.0.1:8000:8000\"\n    depends_on:\n      mysql:\n        condition: service_healthy\n      elasticsearch:\n        condition: service_healthy\n      qdrant:\n        condition: service_started\n      tei:\n        condition: service_healthy\n\n  frontend:\n    build:\n      context: ./frontend\n    restart: unless-stopped\n    command: [\"pnpm\", \"dev\", \"--host\", \"0.0.0.0\"]\n    ports:\n      - \"127.0.0.1:5173:5173\"\n    depends_on:\n      - app\n\nvolumes:\n  mysql_data:\n  es_data:\n  qdrant_data:\n  hf_cache:\n",
+    "default_port": 8000,
+    "container_service_name": "app",
+    "env_vars": [
+      {
+        "name": "LLM_API_KEY",
+        "default": "",
+        "description": "Upstream-verified: .env.example contains exactly one line, LLM_API_KEY=your_api_key_here, so this is the only credential the repository declares. Consumed by LangChain (langchain-deepseek>=1.0.1, langchain>=1.2.15) for the multi-stage SQL generation, validation and correction nodes. Replace the sample value in .env and never commit that file.",
+        "required": true
+      },
+      {
+        "name": "MYSQL_ROOT_PASSWORD",
+        "default": "shopkeeper_local_pw",
+        "description": "Compose-level credential for the mysql:8.0 service, not declared in .env.example; deployment step 2 generates it with openssl rand -hex 16 and appends it to .env. The fallback shown here is the Compose substitution default. MySQL backs both the teaching warehouse and the SQLAlchemy metadata models under app/models; asyncmy>=0.2.14 plus cryptography>=46.0.7 handle caching_sha2_password authentication.",
+        "required": true
+      },
+      {
+        "name": "MYSQL_HOST",
+        "default": "mysql",
+        "description": "Compose-network hostname of the MySQL service, so the app container talks to mysql:3306 rather than the loopback-published 127.0.0.1:3306 binding. This key is wiring supplied by this guide's Compose file; the upstream repository keeps client settings in conf/app_config.yaml and conf/meta_config.yaml.",
+        "required": true
+      },
+      {
+        "name": "MYSQL_PORT",
+        "default": "3306",
+        "description": "TCP port matching the mysql service's internal listener, the 127.0.0.1:3306:3306 publish and the mysqladmin healthcheck. Keep it aligned with the MySQL connection settings in conf/app_config.yaml before overriding it.",
+        "required": true
+      },
+      {
+        "name": "QDRANT_URL",
+        "default": "http://qdrant:6333",
+        "description": "Endpoint for the qdrant-client>=1.17.1 client manager in app/clients; Qdrant holds 1024-dimensional BAAI/bge-large-zh-v1.5 vectors for field and metric semantic recall. Port 6333 is the qdrant REST port published on loopback, while 6334 is its gRPC port. This is a Compose-level override introduced by this guide, not an upstream env name; conf/app_config.yaml is the repository's source of truth.",
+        "required": true
+      },
+      {
+        "name": "ELASTICSEARCH_URL",
+        "default": "http://elasticsearch:9200",
+        "description": "Target for the elasticsearch[async]>=8,<9 client, which indexes real field values for keyword and value-domain retrieval. Port 9200 matches the service healthcheck and the host-side curl checks. Keep the server on 8.x to match the pinned client major version. Compose-level override for conf/app_config.yaml.",
+        "required": true
+      },
+      {
+        "name": "TEI_EMBEDDING_URL",
+        "default": "http://tei:80",
+        "description": "Text Embeddings Inference endpoint serving BAAI/bge-large-zh-v1.5, used by the app/scripts metadata build and by query-time embedding via langchain-huggingface and huggingface-hub. Inside the Compose network TEI listens on --port 80, and its healthcheck probes 127.0.0.1:80; the host-side equivalent is 127.0.0.1:8080 because of the 8080:80 publish. Compose-level override for conf/app_config.yaml.",
+        "required": true
+      }
+    ],
+    "reverse_proxy_caddyfile": "shopkeeper.example.com {\n  @backend path /api/* /docs/* /openapi.json /health\n  handle @backend {\n    reverse_proxy 127.0.0.1:8000 {\n      flush_interval -1\n    }\n  }\n  handle {\n    reverse_proxy 127.0.0.1:5173 {\n      flush_interval -1\n    }\n  }\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Verify host prerequisites and clone the main branch",
+      "description": "The repository publishes no release tag; the durable reference is the main branch holding pyproject.toml version 0.1.0. Requirements are Python >=3.14, uv, Docker with Compose v2, Node.js with pnpm, and a kernel tuned for Elasticsearch bootstrap checks. Raise vm.max_map_count before any container starts, otherwise Elasticsearch refuses to boot.",
+      "commands": "sudo sysctl -w vm.max_map_count=262144\necho 'vm.max_map_count=262144' | sudo tee /etc/sysctl.d/99-elasticsearch.conf\nmkdir -p ~/stacks/shopkeeper-agent && cd ~/stacks/shopkeeper-agent\ngit clone --branch main --depth 1 https://github.com/didilili/shopkeeper-agent.git .\ngit rev-parse --short HEAD\npython3 --version; uv --version; docker compose version; node --version\nfree -m && df -h /"
+    },
+    {
+      "step_title": "2. Write the backend image, frontend image, env file and hardened compose stack",
+      "description": "Build contexts mirror the real tree: pyproject.toml, uv.lock, main.py, app/, conf/, prompts/ and frontend/. The shipped docker/ directory holds the upstream Compose plus MySQL init SQL, ES plugins and embedding mounts, so its service list is worth inspecting; the compose written here is an independently authored, loopback-hardened equivalent using the same six components, and its pinned image tags are operator choices rather than upstream-verified values. Only LLM_API_KEY comes from .env.example; MYSQL_ROOT_PASSWORD is generated locally and the remaining keys are Compose-level overrides for the client settings in conf/app_config.yaml and conf/meta_config.yaml. The app listens on 8000 and the Vite dev server on 5173.",
+      "commands": "cd ~/stacks/shopkeeper-agent\ncp .env.example .env\nprintf 'MYSQL_ROOT_PASSWORD=%s\\n' \"$(openssl rand -hex 16)\" >> .env\nchmod 600 .env\ncat > Dockerfile <<'EOF'\nFROM python:3.14-slim\nWORKDIR /srv/app\nRUN pip install --no-cache-dir uv\nCOPY pyproject.toml uv.lock ./\nRUN uv sync --frozen --no-dev\nCOPY app/ app/\nCOPY conf/ conf/\nCOPY prompts/ prompts/\nCOPY main.py ./\nEXPOSE 8000\nCMD [\"uv\", \"run\", \"python\", \"main.py\"]\nEOF\ncat > frontend/Dockerfile <<'EOF'\nFROM node:22-alpine\nWORKDIR /srv/web\nRUN corepack enable && corepack prepare pnpm@latest --activate\nCOPY package.json ./\nRUN pnpm install\nCOPY . .\nEXPOSE 5173\nCMD [\"pnpm\", \"dev\", \"--host\", \"0.0.0.0\"]\nEOF\ncat > docker-compose.yml <<'COMPOSE_EOF'\nservices:\n  mysql:\n    image: mysql:8.0\n    restart: unless-stopped\n    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --innodb-buffer-pool-size=256M\n    environment:\n      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-shopkeeper_local_pw}\n      MYSQL_DATABASE: shopkeeper\n    volumes:\n      - mysql_data:/var/lib/mysql\n      - ./docker/mysql/init:/docker-entrypoint-initdb.d:ro\n    ports:\n      - \"127.0.0.1:3306:3306\"\n    healthcheck:\n      test: [\"CMD\", \"mysqladmin\", \"ping\", \"-h\", \"127.0.0.1\", \"-uroot\", \"-p${MYSQL_ROOT_PASSWORD:-shopkeeper_local_pw}\"]\n      interval: 10s\n      retries: 12\n\n  elasticsearch:\n    image: docker.elastic.co/elasticsearch/elasticsearch:8.16.1\n    restart: unless-stopped\n    environment:\n      discovery.type: single-node\n      xpack.security.enabled: \"false\"\n      ES_JAVA_OPTS: \"-Xms1g -Xmx1g\"\n    ulimits:\n      memlock:\n        soft: -1\n        hard: -1\n    volumes:\n      - es_data:/usr/share/elasticsearch/data\n    ports:\n      - \"127.0.0.1:9200:9200\"\n    healthcheck:\n      test: [\"CMD-SHELL\", \"curl -fs http://127.0.0.1:9200/_cluster/health || exit 1\"]\n      interval: 10s\n      retries: 20\n\n  qdrant:\n    image: qdrant/qdrant:v1.12.1\n    restart: unless-stopped\n    volumes:\n      - qdrant_data:/qdrant/storage\n    ports:\n      - \"127.0.0.1:6333:6333\"\n      - \"127.0.0.1:6334:6334\"\n\n  tei:\n    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.7\n    restart: unless-stopped\n    command: --model-id BAAI/bge-large-zh-v1.5 --port 80\n    volumes:\n      - hf_cache:/data\n    ports:\n      - \"127.0.0.1:8080:80\"\n    healthcheck:\n      test: [\"CMD-SHELL\", \"curl -fs http://127.0.0.1:80/health || exit 1\"]\n      interval: 15s\n      retries: 20\n\n  app:\n    build:\n      context: .\n      dockerfile: Dockerfile\n    restart: unless-stopped\n    env_file: .env\n    environment:\n      LLM_API_KEY: ${LLM_API_KEY}\n      MYSQL_HOST: mysql\n      MYSQL_PORT: \"3306\"\n      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-shopkeeper_local_pw}\n      QDRANT_URL: http://qdrant:6333\n      ELASTICSEARCH_URL: http://elasticsearch:9200\n      TEI_EMBEDDING_URL: http://tei:80\n    command: [\"uv\", \"run\", \"python\", \"main.py\"]\n    ports:\n      - \"127.0.0.1:8000:8000\"\n    depends_on:\n      mysql:\n        condition: service_healthy\n      elasticsearch:\n        condition: service_healthy\n      qdrant:\n        condition: service_started\n      tei:\n        condition: service_healthy\n\n  frontend:\n    build:\n      context: ./frontend\n    restart: unless-stopped\n    command: [\"pnpm\", \"dev\", \"--host\", \"0.0.0.0\"]\n    ports:\n      - \"127.0.0.1:5173:5173\"\n    depends_on:\n      - app\n\nvolumes:\n  mysql_data:\n  es_data:\n  qdrant_data:\n  hf_cache:\n\nCOMPOSE_EOF\ncat > Caddyfile <<'CADDY_EOF'\nshopkeeper.example.com {\n  @backend path /api/* /docs/* /openapi.json /health\n  handle @backend {\n    reverse_proxy 127.0.0.1:8000 {\n      flush_interval -1\n    }\n  }\n  handle {\n    reverse_proxy 127.0.0.1:5173 {\n      flush_interval -1\n    }\n  }\n}\nCADDY_EOF\ndocker compose -f docker/docker-compose.yml config --services\ndocker compose config -q && echo COMPOSE_OK\ndocker compose config | grep -E 'published|target|8000|5173|9200|6333|8080' | head -n 30"
+    },
+    {
+      "step_title": "3. Start infrastructure first and wait for health checks",
+      "description": "Bring up MySQL, Elasticsearch, Qdrant and TEI before the Python app so the client managers in app/clients do not initialize against half-open sockets. TEI downloads roughly 1.3 GB of BAAI/bge-large-zh-v1.5 weights into the hf_cache volume on first boot; plan disk and bandwidth accordingly. Observe logs to the point where all four health checks report healthy.",
+      "commands": "cd ~/stacks/shopkeeper-agent\ndocker compose up -d mysql elasticsearch qdrant tei\ndocker compose ps --format 'table {{.Service}}\\t{{.Status}}'\ndocker compose logs -f tei elasticsearch --tail=80\ncurl -fsS http://127.0.0.1:9200/_cluster/health?pretty\ncurl -fsS http://127.0.0.1:6333/collections\ncurl -fsS http://127.0.0.1:8080/health\ndocker compose exec mysql mysqladmin ping -uroot -p\"$(grep MYSQL_ROOT_PASSWORD .env | cut -d= -f2)\""
+    },
+    {
+      "step_title": "4. Build the metadata knowledge base before accepting queries",
+      "description": "Hybrid retrieval is empty until the build scripts under app/scripts extract tables, columns, metrics and field values from the teaching warehouse into MySQL, create the 1024-dimensional Qdrant collections and populate Elasticsearch. Run them through the app service so Compose DNS names (mysql, elasticsearch, qdrant, tei) resolve, with the long-running app still stopped. This batch embedding and bulk-index phase is the single largest RAM spike of the deployment.",
+      "commands": "cd ~/stacks/shopkeeper-agent\nuv sync --frozen\ndocker stats --no-stream\ndmesg -T | grep -i -E 'oom|killed process' | tail -n 10 || true\ndocker compose run --rm --no-deps app sh -c 'ls -1 app/scripts/*.py'\ndocker compose run --rm --no-deps app sh -c 'for s in app/scripts/*.py; do case \"$s\" in *__init__*) continue;; esac; echo \"BUILD $s\"; uv run python \"$s\" || exit 1; done'\ncurl -fsS http://127.0.0.1:6333/collections | python3 -m json.tool\ncurl -fsS 'http://127.0.0.1:9200/_cat/indices?v'\ndocker compose exec mysql mysql -uroot -p\"$(grep MYSQL_ROOT_PASSWORD .env | cut -d= -f2)\" -e 'SHOW DATABASES;'\ndocker stats --no-stream"
+    },
+    {
+      "step_title": "5. Launch app and frontend, verify SSE, then put Caddy in front",
+      "description": "Start the FastAPI entrypoint and the Vite frontend on loopback-only published ports 8000 and 5173. Discover the actual streaming route from the generated OpenAPI schema rather than guessing a path, then verify streaming with curl -N because buffering proxies silently truncate LangGraph node progress events. Install the Caddyfile for automatic TLS, then watch memory for an hour of real questions before declaring the node production sized.",
+      "commands": "cd ~/stacks/shopkeeper-agent\ndocker compose up -d app frontend\ndocker compose ps --format 'table {{.Service}}\\t{{.Status}}'\ndocker compose logs -f app frontend --tail=100\ncurl -fsS http://127.0.0.1:8000/openapi.json | python3 -c 'import json,sys; print(\"\\n\".join(sorted(json.load(sys.stdin)[\"paths\"])))'\nSSE_PATH=$(curl -fsS http://127.0.0.1:8000/openapi.json | python3 -c 'import json,sys; p=sorted(json.load(sys.stdin)[\"paths\"]); print(next((x for x in p if \"query\" in x or \"chat\" in x or \"ask\" in x), p[0]))')\ncurl -N --max-time 60 -H 'Accept: text/event-stream' \"http://127.0.0.1:8000${SSE_PATH}\"\nsudo cp Caddyfile /etc/caddy/Caddyfile && sudo caddy reload --config /etc/caddy/Caddyfile\ndocker stats --no-stream\nfree -m"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "max virtual memory areas vm.max_map_count [65530] is too low, increase to at least [262144]",
+      "cause": "Elasticsearch 8 refuses to bootstrap on default Linux kernels because Lucene mmaps far more virtual memory areas than the kernel default. The container exits during startup and the elasticsearch[async]>=8,<9 client then sees connection refused on 9200.",
+      "fix_commands": "sudo sysctl -w vm.max_map_count=262144\necho 'vm.max_map_count=262144' | sudo tee /etc/sysctl.d/99-elasticsearch.conf\ndocker compose restart elasticsearch\ndocker compose logs elasticsearch --tail=40\ncurl -fsS 'http://127.0.0.1:9200/_cluster/health?pretty'"
+    },
+    {
+      "error_signature": "elasticsearch.exceptions.ConnectionError: Connection error caused by ConnectionError(Connection refused) on http://elasticsearch:9200",
+      "cause": "The single-node Elasticsearch JVM was killed by the OOM killer or is still initializing its Lucene segments, so the healthcheck never turned healthy and the FastAPI lifespan client manager cached a dead transport. A 1 GB heap plus field-value bulk indexing is the usual trigger on 4 GB hosts.",
+      "fix_commands": "dmesg -T | grep -i -E 'oom|killed process' | tail -n 20\ndocker inspect \"$(docker compose ps -q elasticsearch)\" --format '{{.State.OOMKilled}} {{.State.ExitCode}}'\ndocker compose up -d --force-recreate elasticsearch\ncurl -fsS 'http://127.0.0.1:9200/_cat/health?v'\ndocker compose restart app"
+    },
+    {
+      "error_signature": "qdrant_client.http.exceptions.UnexpectedResponse: Unexpected Response: 404 (Not Found); Collection `field_metadata` doesn't exist",
+      "cause": "The metadata knowledge-base build scripts in app/scripts were never executed or were interrupted, so no Qdrant collection exists for field and metric vectors and Elasticsearch has no field-value index. Hybrid recall then returns empty context and the LangGraph SQL-generation node hallucinates table and column names.",
+      "fix_commands": "curl -fsS http://127.0.0.1:6333/collections | python3 -m json.tool\ncurl -fsS 'http://127.0.0.1:9200/_cat/indices?v'\ndocker compose stop app frontend\ndocker compose run --rm --no-deps app sh -c 'ls -1 app/scripts/*.py'\ndocker compose run --rm --no-deps app sh -c 'for s in app/scripts/*.py; do case \"$s\" in *__init__*) continue;; esac; echo \"BUILD $s\"; uv run python \"$s\" || exit 1; done'\ncurl -fsS http://127.0.0.1:6333/collections | python3 -m json.tool\ndocker compose up -d app frontend && docker compose logs -f app --tail=80"
+    },
+    {
+      "error_signature": "sqlalchemy.exc.OperationalError: (asyncmy.errors.OperationalError) (2003, \"Can't connect to MySQL server on 'mysql'\")",
+      "cause": "The app container started before MySQL finished its docker/ init SQL, or the MYSQL_ROOT_PASSWORD in .env drifted from the password used to initialize the mysql_data volume. asyncmy needs cryptography for caching_sha2_password, which is pinned in pyproject.toml, so an auth-plugin mismatch is unlikely.",
+      "fix_commands": "docker compose ps mysql\ndocker compose logs mysql --tail=60\ndocker compose exec mysql mysqladmin ping -h 127.0.0.1 -uroot -p\"$(grep MYSQL_ROOT_PASSWORD .env | cut -d= -f2)\"\ndocker compose exec mysql mysql -uroot -p\"$(grep MYSQL_ROOT_PASSWORD .env | cut -d= -f2)\" -e 'SHOW DATABASES;'\ndocker compose restart app"
+    },
+    {
+      "error_signature": "text-embeddings-inference: failed to download model BAAI/bge-large-zh-v1.5 / huggingface_hub.errors.LocalEntryNotFoundError",
+      "cause": "The TEI container has no cached weights and cannot reach Hugging Face Hub, or the hf_cache volume was recreated. Both the offline metadata build and query-time embedding then fail, and langchain-huggingface raises connection errors from the app.",
+      "fix_commands": "docker compose logs tei --tail=80\ndocker compose exec tei ls -la /data || true\nuv run python -c 'from huggingface_hub import snapshot_download; print(snapshot_download(\"BAAI/bge-large-zh-v1.5\"))'\ndocker compose restart tei\ncurl -fsS http://127.0.0.1:8080/health"
+    },
+    {
+      "error_signature": "openai.AuthenticationError / langchain_core.exceptions: Error code: 401 - Incorrect API key provided",
+      "cause": ".env.example ships LLM_API_KEY=your_api_key_here and the value was never replaced, or the app container was not recreated after editing .env. Every LangGraph stage that calls the LLM fails, so SSE streams terminate mid-graph with a validation or generation error instead of SQL.",
+      "fix_commands": "grep -n '^LLM_API_KEY=' .env | sed 's/=.*/=<redacted>/'\nread -rsp 'Paste LLM API key: ' LLM_API_KEY_NEW; echo\ngrep -v '^LLM_API_KEY=' .env > .env.tmp\nprintf 'LLM_API_KEY=%s\\n' \"$LLM_API_KEY_NEW\" >> .env.tmp\nmv .env.tmp .env && chmod 600 .env\nunset LLM_API_KEY_NEW\ndocker compose up -d --force-recreate app\ndocker compose logs -f app --tail=60\ncurl -fsS http://127.0.0.1:8000/openapi.json >/dev/null && echo API_UP"
+    },
+    {
+      "error_signature": "app exited with code 137 (SIGKILL / OOMKilled) or MemoryError during metadata indexing",
+      "cause": "Concurrent Jieba dictionary loading, batched TEI embeddings, SQLAlchemy result materialization of large result sets and the Elasticsearch JVM heap all coincide. With no Redis or Celery broker in this repository, indexing is a synchronous in-process burst, so an 8 GB host with a 1 GB ES heap and one Uvicorn worker has almost no slack.",
+      "fix_commands": "free -m && dmesg -T | grep -i -E 'oom|killed process' | tail -n 20\ndocker stats --no-stream\ndocker compose stop app\ndocker compose up -d --force-recreate elasticsearch\ncurl -fsS 'http://127.0.0.1:9200/_nodes/stats/jvm?pretty' | head -n 30\ngrep -n 'ES_JAVA_OPTS' docker-compose.yml\ndocker compose up -d app && docker compose logs -f app --tail=60"
+    },
+    {
+      "error_signature": "SSE stream hangs after the first LangGraph node / frontend shows a stalled query with no result table",
+      "cause": "A reverse proxy buffers chunked text/event-stream responses, or an idle timeout shorter than the multi-stage recall, SQL generation, validation, correction and execution cycle cuts the connection. FastAPI streams node progress through SSE while the React client waits for the final result payload.",
+      "fix_commands": "curl -fsS http://127.0.0.1:8000/openapi.json | python3 -c 'import json,sys; print(\"\\n\".join(sorted(json.load(sys.stdin)[\"paths\"])))'\nSSE_PATH=$(curl -fsS http://127.0.0.1:8000/openapi.json | python3 -c 'import json,sys; p=sorted(json.load(sys.stdin)[\"paths\"]); print(next((x for x in p if \"query\" in x or \"chat\" in x or \"ask\" in x), p[0]))')\ncurl -N --max-time 60 -v -H 'Accept: text/event-stream' \"http://127.0.0.1:8000${SSE_PATH}\" 2>&1 | head -n 40\ngrep -n 'flush_interval' /etc/caddy/Caddyfile\nsudo caddy reload --config /etc/caddy/Caddyfile\ndocker compose logs app --tail=100 | grep -i -E 'request_id|sse|timeout'"
+    }
+  ],
+  "architecture_notes": "The README defines two pipelines: metadata knowledge-base construction (MySQL, Qdrant, Elasticsearch, TEI) and natural-language querying (LangGraph, FastAPI, SSE, React). The project structure exposes app/scripts for the build, app/clients for client managers, conf/app_config.yaml and conf/meta_config.yaml for settings, and docker/ for the upstream Compose, MySQL init SQL, ES plugins and embedding mounts. There is no Redis, Celery, Postgres, MinIO or Go runtime; ingestion is synchronous Python work rather than a drained broker queue. Idle memory is dominated by four stateful processes. Elasticsearch 8 runs a JVM with a 1 GB heap plus Lucene page cache, realistically 1.6-2.0 GB RSS. TEI keeps BAAI/bge-large-zh-v1.5 (1024-dimensional Chinese embeddings) resident at roughly 1.2-1.5 GB on CPU. MySQL 8 with a 256 MB InnoDB buffer pool sits near 0.6-0.8 GB. Qdrant's Rust process and HNSW graph for field and metric vectors idle around 0.4-0.6 GB. The FastAPI process loads Python 3.14, LangGraph, LangChain, SQLAlchemy, the async Elasticsearch client, Jieba's dictionary and OmegaConf config from conf/, landing near 1.0 GB, while Vite/pnpm adds roughly 0.4 GB. The 8 GB floor therefore splits as 2.6 GB database cache (ES plus MySQL), 2.2 GB vector/embedding index (TEI plus Qdrant), 2.0 GB app core (the Python and Node processes plus LangGraph state and Jieba headroom) and 1.2 GB OS headroom; those four values sum exactly to base_ram_gb.\n\nConcrete failure modes follow directly from that layout. First, Elasticsearch bootstrap aborts with 'max virtual memory areas vm.max_map_count [65530] is too low, increase to at least [262144]' unless the host raises vm.max_map_count; the async client then reports ConnectionError on 9200 because no JVM ever bound. Second, the metadata build is the classic OOM window: batched TEI embeddings, Elasticsearch bulk indexing of thousands of real field values, Qdrant HNSW segment optimization, MySQL DDL and Jieba tokenization all allocate simultaneously, so the kernel delivers SIGKILL (exit 137) to whichever container is largest, usually the JVM or the app. Third, because indexing is an in-process batch with no retry queue, an interrupted build leaves Qdrant returning 404 'Collection `field_metadata` doesn't exist' and Elasticsearch with no field-value index, after which the LangGraph SQL-generation node hallucinates table and column names from empty context. Fourth, TEI cold start downloads roughly 1.3 GB of weights into hf_cache, so an air-gapped host or a recreated volume surfaces huggingface_hub LocalEntryNotFoundError and every embedding call fails. Fifth, SSE is sensitive to proxy behavior: Caddy must use flush_interval -1 and an idle timeout longer than the recall, generation, validation, correction and execution cycle, or the React client stalls after the first node. Sixth, unbounded SELECT execution via asyncmy can materialize an entire fact table into a LangGraph state object and the streamed result table; enforce LIMIT and streaming cursors.\n\nFour vCPU and 60 GB of NVMe are sized to the same reality, not to FastAPI alone. One Uvicorn worker, the Elasticsearch JVM garbage collector, TEI's CPU tokenization and inference threads, MySQL InnoDB, Qdrant's optimizer and the Vite dev server already compete for four cores during a build; below that, TEI embedding latency stretches the SSE cycle and health checks time out. On disk, the TEI weights are about 1.3 GB, the Elasticsearch, TEI CPU, Python 3.14 and Node 22 images plus uv and pnpm caches consume double-digit gigabytes, and mysql_data, es_data and qdrant_data grow with the teaching warehouse; 60 GB leaves room for a logical MySQL dump and Qdrant snapshots alongside the volumes. Each SSE session holds a LangGraph state object, three retrieval result sets, generated SQL, validation retries and the result table, so ten more concurrent users justify about 1.2 GB.\n\nPersistence is four volumes: mysql_data (authoritative metadata plus teaching warehouse), es_data (field-value index), qdrant_data (vectors) and hf_cache (embedding weights). Only MySQL is irreplaceable; Qdrant and Elasticsearch indices are derivable from conf/meta_config.yaml and app/scripts, but rebuilding repeats the same memory spike. With elasticsearch[async]>=8,<9 pinned in pyproject.toml, an 8.x server is mandatory; discovery.type=single-node and xpack.security.enabled=false remove TLS overhead on loopback-only published ports. Run one Uvicorn worker, keep ES_JAVA_OPTS at -Xms1g -Xmx1g, cap result sets, and move to 16 GB before raising concurrency or adding a local LLM. The pinned image tags and the 8000/5173 loopback bindings in the Compose file are operator choices for this hardened stack: the upstream repository publishes no release tag and no root Dockerfile.",
+  "faqs": [
+    {
+      "question": "Is a GPU required to run shopkeeper-agent, and what do the VRAM tiers mean here?",
+      "answer": "No. requires_gpu is false because .env.example only asks for LLM_API_KEY and the LLM calls are delegated to a hosted provider through LangChain; TEI runs BAAI/bge-large-zh-v1.5 on CPU for metadata build and query-time embedding, which is slower but perfectly usable for a few thousand metadata rows. The gpu_vram_tiers (6/10/22/44 GB for 7b/14b/32b/70b Q4) apply only if you add optional_local_llm and point the LangChain client at a local inference server. A modest 4-8 GB GPU also accelerates TEI, but it is an optimization, not a prerequisite."
+    },
+    {
+      "question": "Why is 8 GB the RAM floor when a FastAPI service normally fits in 512 MB?",
+      "answer": "Because the intelligence lives in the retrieval layer. Elasticsearch 8 is a JVM with a 1 GB heap plus Lucene mmapped segments, TEI holds the bge-large-zh-v1.5 weights, MySQL 8 holds both authoritative metadata and the teaching warehouse with an InnoDB buffer pool, and Qdrant keeps an HNSW graph resident. Add the Python 3.14 process with LangGraph, LangChain, SQLAlchemy, Jieba's Chinese dictionary and OmegaConf config, plus the Vite frontend, and resting RSS approaches 6.8 GB. Dropping below 8 GB forces the kernel to kill Elasticsearch or the app during the first metadata indexing run."
+    },
+    {
+      "question": "Does this project use Redis, Celery, PostgreSQL or MinIO, and can I scale workers horizontally?",
+      "answer": "No. The dependency manifest lists asyncmy, sqlalchemy, elasticsearch[async], qdrant-client, langgraph, langchain, langchain-huggingface, jieba, omegaconf, loguru, fastapi[standard], huggingface-hub and greenlet, but no Redis client, Celery, psycopg or S3 SDK. Metadata ingestion is executed by app/scripts as an in-process batch, and SSE streaming is handled inside FastAPI with a ContextVar request_id for log tracing. Horizontal scaling therefore requires an external load balancer with sticky or single-request SSE routing plus shared MySQL, Elasticsearch, Qdrant and TEI endpoints; there is no built-in queue to absorb ingestion spikes."
+    },
+    {
+      "question": "How do I back up and upgrade this stack safely?",
+      "answer": "Stop the app so no graph is mid-write, then dump MySQL with docker compose exec mysql mysqldump -uroot -p\"$(grep MYSQL_ROOT_PASSWORD .env | cut -d= -f2)\" --all-databases > backup.sql, take Qdrant snapshots via POST /collections/{name}/snapshots and copy qdrant_data and es_data from stopped containers, and archive conf/app_config.yaml, conf/meta_config.yaml, prompts/ and .env externally. Elasticsearch and Qdrant indices are regenerable from MySQL metadata by rerunning app/scripts, so a logical MySQL dump plus config is a valid minimal recovery set. Pin image tags in compose and never upgrade the Elasticsearch server past 8.x while elasticsearch[async]>=8,<9 is pinned."
+    },
+    {
+      "question": "What concrete knobs reduce memory on a small VPS?",
+      "answer": "Set ES_JAVA_OPTS=-Xms512m -Xmx512m, keep discovery.type=single-node and xpack.security.enabled=false, lower --innodb-buffer-pool-size to 128M, serve the React build as static files from Caddy instead of running the Vite dev server, cap the app at one Uvicorn worker, and point TEI_EMBEDDING_URL at a hosted embedding endpoint so the 1.3 GB model never loads locally. Run the metadata build once with the frontend stopped, and add at least 2 GB of disk swap as an OOM buffer. If you still see code 137, the honest fix is a 16 GB host."
+    },
+    {
+      "question": "What do the LLM calls cost, and how does the $89 SaaS equivalent break down?",
+      "answer": "The $89/mo managed equivalent is infrastructure only: roughly $20 for managed MySQL, $25 for Elastic Cloud, $25 for Qdrant Cloud and $19 for a hosted embedding endpoint. Token spend is separate. A single question traverses several LangGraph nodes (retrieval context assembly, SQL generation, validation, correction), so it issues multiple completions with long metadata prompts. Against the cheap open-weight models in the 2026-12-16 OpenRouter snapshot, blended rates run about $0.029-$0.055 per 1M tokens (mistralai/mistral-nemo at $0.0293, openai/gpt-oss-20b at $0.055, qwen/qwen3.7-flash at $0.055), making moderate self-hosted usage a few dollars per month."
+    }
+  ]
+}
