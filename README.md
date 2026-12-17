@@ -34,14 +34,14 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 - [open-webui vs skillhub](https://super-cz.github.io/selfhost-ai-calc/comparisons/open-webui-vs-skillhub/) — RAM, GPU & TCO Matrix
 - [memory-os vs qdrant](https://super-cz.github.io/selfhost-ai-calc/comparisons/memory-os-vs-qdrant/) — RAM, GPU & TCO Matrix
 
-## Latest Daily LLM API Benchmark Snapshot (`2026-12-16`)
+## Latest Daily LLM API Benchmark Snapshot (`2026-12-17`)
 
 | Model ID | Input / 1M Tokens | Output / 1M Tokens | Context Window |
 | :--- | ---: | ---: | ---: |
 | `mistralai/mistral-nemo` | $0.029 | $0.030 | 131,072 |
 | `openai/gpt-oss-20b:batch` | $0.024 | $0.112 | 131,072 |
+| `qwen/qwen4-35b-a3b` | $0.020 | $0.150 | 1,048,576 |
 | `google/gemma-4-26b-a4b-it:tee` | $0.032 | $0.117 | 262,144 |
-| `qwen/qwen4-35b-a3b` | $0.024 | $0.144 | 1,048,576 |
 | `qwen/qwen3.7-flash` | $0.030 | $0.130 | 1,000,000 |
 | `openai/gpt-oss-20b` | $0.030 | $0.130 | 131,072 |
 
