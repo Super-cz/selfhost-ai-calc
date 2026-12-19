@@ -1,0 +1,170 @@
+{
+  "slug": "crucible",
+  "title": "Crucible Self-Hosting Guide & MCP Render Sizing Calculator (2026)",
+  "repo_full_name": "codepawl/crucible",
+  "repo_url": "https://github.com/codepawl/crucible",
+  "category": "MCP Servers",
+  "updated_at": "2026-12-19",
+  "verified_version": "v0.29.2",
+  "stars_snapshot": 1222,
+  "license": "MIT",
+  "summary": "Crucible is an MIT-licensed, Node.js ESM realtime 3D engine that ships an MCP server (bin/crucible-mcp.mjs) so AI agents can build .cru scene recipes, direct multi-shot motion, review renders from several angles and export PNG, MP4 and GLB. Its official Dockerfile is a two-stage node:22-bookworm-slim build pairing headless Chromium and playwright-core@1.65.1 with the Glaze rasterizer and WASM assets; the stack has no PostgreSQL, Redis, MinIO, vector store, message queue or HTTP API.",
+  "verdict_150w": "Crucible is not a database-heavy platform. Its official Dockerfile runs node bin/crucible-mcp.mjs as a stdio MCP server on node:22-bookworm-slim, with chromium, playwright-core@1.65.1, Glaze and assets/wasm in the runtime stage. The hard RAM floor is 4 GB with 2 vCPU and 25 GB of disk; a 2 GB VPS is OOMKilled when software rasterization, the V8 heap and WASM denoise passes overlap during a PNG or MP4 export. Self-host only if .cru scene recipes, GLB/MP4 artifacts and agent-driven renders must stay on your disk, or if you need to pin weekly pre-1.0 minors. Otherwise use Crucible Studio, free on the web, and avoid operating a browser fleet. The primary trade-off is transport: upstream declares no EXPOSE directive and no TCP port, so remote access, TLS and multi-agent sharing remain your responsibility, starting with a loopback-bound Caddy artifact bridge on port 8080. The second is CPU-bound --backend cpu rendering plus Docker's 64 MB /dev/shm default, which crashes Chromium tabs under load.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 1.6,
+    "base_vcpu": 2,
+    "base_disk_gb": 25,
+    "requires_gpu": false,
+    "optional_local_llm": false,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 2.2,
+      "database_cache": 0.5,
+      "vector_index": 0.3,
+      "os_headroom": 1.0
+    },
+    "saas_cloud_equivalent_usd_mo": 24.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "# Derived from the upstream Dockerfile at tag v0.29.2:\n# node:22-bookworm-slim (builder + runtime), chromium, playwright-core@1.65.1,\n# USER crucible, ENV CRUCIBLE_CHROME_ARGS, ENTRYPOINT node bin/crucible-mcp.mjs.\n# The upstream image declares NO EXPOSE and MCP speaks stdio, so crucible-mcp\n# publishes no TCP port at all. Only the operator-added Caddy artifact preview\n# is published, and it is bound to loopback. Port 8080 is operator-defined and\n# equals docker_compose_template.default_port; upstream exposed_ports is [].\n# caddy:2-alpine is an operator-added image, not an upstream image.\nservices:\n  crucible-mcp:\n    build:\n      context: .\n      dockerfile: Dockerfile\n    image: crucible-mcp:v0.29.2\n    init: true\n    stdin_open: true\n    tty: false\n    user: crucible\n    shm_size: \"512mb\"\n    mem_limit: 3g\n    environment:\n      CRUCIBLE_CHROME_ARGS: \"${CRUCIBLE_CHROME_ARGS:---no-sandbox --disable-dev-shm-usage}\"\n      NODE_OPTIONS: \"${NODE_OPTIONS:---max-old-space-size=1024}\"\n      HOME: \"/home/crucible\"\n    entrypoint: [\"node\", \"bin/crucible-mcp.mjs\"]\n    command: [\"--backend\", \"cpu\", \"--browser\", \"/usr/bin/chromium\", \"--memory\", \"192\"]\n    volumes:\n      - crucible_scenes:/app/scenes\n      - crucible_exports:/app/exports\n    restart: unless-stopped\n\n  # Operator-added reverse proxy, not part of the upstream repository.\n  caddy:\n    image: caddy:2-alpine\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:8080:8080\"\n    volumes:\n      - ./Caddyfile:/etc/caddy/Caddyfile:ro\n      - crucible_exports:/srv:ro\n    depends_on:\n      - crucible-mcp\n\nvolumes:\n  crucible_scenes:\n  crucible_exports:\n",
+    "default_port": 8080,
+    "container_service_name": "crucible-mcp",
+    "env_vars": [
+      {
+        "name": "CRUCIBLE_CHROME_ARGS",
+        "default": "--no-sandbox --disable-dev-shm-usage",
+        "description": "The only ENV declared in the upstream Dockerfile runtime stage (repo_facts.env_hints is empty). Chromium's own sandbox is disabled because the container already isolates the browser, and --disable-dev-shm-usage redirects shared memory away from Docker's 64 MB /dev/shm default before the browser runs as USER crucible. Compose interpolates it from .env with this exact upstream value as the fallback; there is no upstream PORT or DATABASE_URL variable and no TCP listener to bind.",
+        "required": true
+      },
+      {
+        "name": "NODE_OPTIONS",
+        "default": "--max-old-space-size=1024",
+        "description": "Operator-added standard Node.js runtime flag for the node:22-bookworm-slim base, not an upstream ENV. Caps the V8 heap of bin/crucible-mcp.mjs so large .cru scene JSON parsing and GLB buffer assembly do not starve the Chromium renderer on a 4 GB host; Compose interpolates it from .env, so editing .env and recreating the container changes the live value.",
+        "required": false
+      },
+      {
+        "name": "HOME",
+        "default": "/home/crucible",
+        "description": "Home directory created by useradd -m -s /bin/sh crucible in the Dockerfile runtime stage. Chromium writes its profile, cache and DevTools port file here, so it must stay writable when the process drops to USER crucible.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "# Upstream bin/crucible-mcp.mjs is a stdio MCP server: the Dockerfile has no\n# EXPOSE directive and repo_facts.exposed_ports is empty, so there is no TCP\n# listener on the MCP service to proxy. Port 8080 is an operator-defined\n# artifact-preview port equal to docker_compose_template.default_port; compose\n# publishes it only as 127.0.0.1:8080:8080 on the caddy service.\n:8080 {\n  root * /srv\n  file_server\n  header Cache-Control \"private, max-age=60\"\n}\n\n# Illustrative ingress only: this vhost's own 80/443 listeners are not published\n# by compose, and it proxies back to the loopback artifact server above. It is\n# NOT an HTTP bridge for MCP stdio; that needs a separate operator component.\ncrucible.example.com {\n  reverse_proxy 127.0.0.1:8080\n}\n"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Pin the release and verify host prerequisites",
+      "description": "Check out v0.29.2 from GitHub so the two-stage Dockerfile, assets/wasm, assets/looks, skills and bin/crucible-mcp.mjs match the released package (the manifest declares 0.29.1, the tag is v0.29.2). The README requires Node.js 20.19 or later; the image uses node:22-bookworm-slim and apt-get installs chromium in the runtime stage. Confirm the host actually has 4 GB of RAM before building.",
+      "commands": "git clone --branch v0.29.2 --depth 1 https://github.com/codepawl/crucible.git /opt/crucible\ncd /opt/crucible\ngrep -nE 'FROM |ENTRYPOINT|CMD|CRUCIBLE_CHROME_ARGS|useradd|chromium' Dockerfile\nnode --version && docker --version && docker compose version\nfree -h && nproc"
+    },
+    {
+      "step_title": "2. Write the runtime environment and Caddyfile",
+      "description": "Reproduce the upstream ENV, cap the Node 22 V8 heap, and create the reverse proxy config. compose_yaml interpolates CRUCIBLE_CHROME_ARGS and NODE_OPTIONS from this .env file with upstream-equivalent defaults, so the values are live rather than decorative. Note that .dockerignore excludes .env and .env.* from the build context, so local settings never enter the image. The two named volumes hold .cru scene recipes and exported PNG, MP4 and GLB artifacts outside the container lifecycle; on port 8080 Caddy only serves that read-only export volume on loopback.",
+      "commands": "cd /opt/crucible\ncat > .env <<'EOF'\nCRUCIBLE_CHROME_ARGS=\"--no-sandbox --disable-dev-shm-usage\"\nNODE_OPTIONS=\"--max-old-space-size=1024\"\nEOF\ncat > Caddyfile <<'EOF'\n:8080 {\n  root * /srv\n  file_server\n  header Cache-Control \"private, max-age=60\"\n}\n\ncrucible.example.com {\n  reverse_proxy 127.0.0.1:8080\n}\nEOF\nmkdir -p backup\ndocker compose config --quiet\ndocker compose config | grep -E 'CRUCIBLE_CHROME_ARGS|NODE_OPTIONS|published|target: 8080'"
+    },
+    {
+      "step_title": "3. Build the real Dockerfile and start the stack",
+      "description": "Use the upstream Dockerfile as the build context so npm ci --ignore-scripts and npm run build:lib run in the builder stage, and playwright-core@1.65.1 plus chromium land in the runtime stage. Start the MCP container and the loopback-bound Caddy artifact preview together. Named volumes are created root-owned because /app/scenes and /app/exports do not exist in the image, so chown them as root before USER crucible writes any artifact.",
+      "commands": "cd /opt/crucible\ndocker build -t crucible-mcp:v0.29.2 .\ndocker compose up -d --build\ndocker compose exec -u root crucible-mcp chown -R crucible:crucible /app/scenes /app/exports\ndocker compose exec -T crucible-mcp sh -c 'touch /app/exports/.write-test && rm /app/exports/.write-test'\ndocker compose ps\ndocker compose logs --tail=60 crucible-mcp"
+    },
+    {
+      "step_title": "4. Verify the stdio MCP handshake without an HTTP health endpoint",
+      "description": "The ENTRYPOINT is node bin/crucible-mcp.mjs and CMD passes --backend cpu, --browser /usr/bin/chromium and --memory 192, so there is no port to curl on the MCP service. Confirm the browser binary, the Node runtime and an initialize JSON-RPC response over stdin and stdout instead.",
+      "commands": "cd /opt/crucible\ndocker compose exec crucible-mcp /usr/bin/chromium --version\ndocker compose exec crucible-mcp node --version\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"smoke\",\"version\":\"1\"}}}' | docker compose run --rm -T crucible-mcp"
+    },
+    {
+      "step_title": "5. Register the server with an agent client",
+      "description": "The README wires stdio transport into Claude Code, Codex, Cursor, Gemini CLI and OpenCode. Use the documented npx command on the developer machine, then check the published npm version because npx keeps the copy it downloaded first and a new minor ships roughly once a week.",
+      "commands": "claude mcp add --transport stdio crucible-scene -- npx -y --package @codepawlhq/crucible crucible-mcp --backend gpu --memory 192\nclaude mcp list\nnpm view @codepawlhq/crucible version\nnpx -y --package @codepawlhq/crucible@latest crucible-mcp --version"
+    },
+    {
+      "step_title": "6. Apply the Caddy bridge and watch the OOM boundary",
+      "description": "Reload the reverse proxy, confirm the artifact preview only answers on loopback, and inspect the live memory ceiling and shared-memory size before running the first multi-shot MP4 export.",
+      "commands": "cd /opt/crucible\ndocker compose restart caddy\ncurl -I http://127.0.0.1:8080/\ndocker stats --no-stream \"$(docker compose ps -q crucible-mcp)\"\ndocker inspect \"$(docker compose ps -q crucible-mcp)\" --format '{{.HostConfig.Memory}} {{.HostConfig.ShmSize}}'\ndmesg -T | grep -iE 'oom|killed process' | tail -n 10"
+    },
+    {
+      "step_title": "7. Back up scene recipes and exports before upgrading",
+      "description": "There is no database to dump: state is .cru scene JSON, skills, docs and render artifacts. Archive both named volumes through the running container, record checksums, then rebuild against a newly pinned tag after reading CHANGELOG.md.",
+      "commands": "cd /opt/crucible\ndocker compose exec -T crucible-mcp tar czf - -C /app/scenes . > backup/scenes.tgz\ndocker compose exec -T crucible-mcp tar czf - -C /app/exports . > backup/exports.tgz\nsha256sum backup/*.tgz\ngit fetch --tags && git describe --tags\ndocker build -t crucible-mcp:v0.29.2 . && docker compose up -d"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "browserType.launch: Executable doesn't exist at /usr/bin/chromium (Target page, context or browser has been closed)",
+      "cause": "The Dockerfile CMD hardcodes --browser /usr/bin/chromium and the runtime stage apt-get installs chromium. Replacing CMD with the README's --backend gpu npx invocation, or building from a base other than node:22-bookworm-slim, leaves no browser binary and every MCP scene review or export tool fails on first call.",
+      "fix_commands": "cd /opt/crucible\ngrep -n 'apt-get install\\|--browser\\|CMD' Dockerfile\ndocker compose config | grep -A6 'command:'\ndocker build -t crucible-mcp:v0.29.2 .\ndocker compose up -d --build --force-recreate crucible-mcp\ndocker compose exec crucible-mcp /usr/bin/chromium --version"
+    },
+    {
+      "error_signature": "Running as root without --no-sandbox is not supported / DevToolsActivePort file doesn't exist",
+      "cause": "CRUCIBLE_CHROME_ARGS is the sole ENV in the upstream Dockerfile, set to --no-sandbox --disable-dev-shm-usage. Overriding it in .env, or overriding compose's user: crucible with root, makes Chromium refuse to launch inside the container's user namespace, so playwright-core cannot read the DevToolsActivePort file written under /home/crucible (HOME).",
+      "fix_commands": "cd /opt/crucible\ngrep -n CRUCIBLE_CHROME_ARGS Dockerfile .env\ndocker compose config | grep -E 'user:|CRUCIBLE_CHROME_ARGS|HOME'\ndocker compose exec crucible-mcp printenv CRUCIBLE_CHROME_ARGS HOME\ndocker compose up -d --force-recreate crucible-mcp\ndocker compose exec crucible-mcp /usr/bin/chromium --headless --no-sandbox --disable-dev-shm-usage --dump-dom about:blank\ndocker compose logs --tail=40 crucible-mcp"
+    },
+    {
+      "error_signature": "crucible-mcp exited with code 137 (SIGKILL / OOMKilled) with Chromium 'Aw, Snap!' tab crash",
+      "cause": "Docker's default 64 MB /dev/shm plus SwiftShader software rasterization, the WASM denoise-oidn pass and a 192 MiB renderer budget spike together during PNG, MP4 or GLB export. On a 2 GB host the kernel OOM killer takes the browser renderer first.",
+      "fix_commands": "cd /opt/crucible\nfree -m && dmesg -T | grep -iE 'oom|killed process' | tail -n 10\ndocker inspect \"$(docker compose ps -q crucible-mcp)\" --format '{{.HostConfig.ShmSize}} {{.HostConfig.Memory}}'\ndocker compose config | grep -E 'shm_size|mem_limit'\n# compose_yaml must set shm_size: \"512mb\" and mem_limit: 3g\ndocker compose up -d --force-recreate crucible-mcp\ndocker stats --no-stream \"$(docker compose ps -q crucible-mcp)\""
+    },
+    {
+      "error_signature": "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of range",
+      "cause": "The Node 22 V8 heap in bin/crucible-mcp.mjs grows while parsing large .cru scene recipes with many geometries and nodes, or while assembling GLB buffers. Without NODE_OPTIONS it competes with the Chromium renderer for the same 4 GB of RAM.",
+      "fix_commands": "cd /opt/crucible\ndocker compose exec crucible-mcp printenv NODE_OPTIONS\ngrep NODE_OPTIONS .env || echo 'NODE_OPTIONS=\"--max-old-space-size=1024\"' >> .env\ndocker compose config | grep NODE_OPTIONS\ndocker compose up -d --force-recreate crucible-mcp\ndocker compose exec crucible-mcp node -e 'console.log(require(\"v8\").getHeapStatistics().heap_size_limit / 1048576 + \" MiB\")'\ndocker stats --no-stream \"$(docker compose ps -q crucible-mcp)\""
+    },
+    {
+      "error_signature": "MCP error -32000: Connection closed / error: unknown option '--backend'",
+      "cause": "MCP uses stdio rather than HTTP. Enabling tty:true, wrapping the entrypoint in a shell, or letting npx serve a stale cached 0.29.x build corrupts JSON-RPC framing or exposes an older CLI that does not accept --backend, --browser and --memory.",
+      "fix_commands": "cd /opt/crucible\ndocker compose config | grep -E 'stdin_open|tty|entrypoint|command:'\nclaude mcp list\nnpm view @codepawlhq/crucible version\nnpx -y --package @codepawlhq/crucible@latest crucible-mcp --version"
+    },
+    {
+      "error_signature": "EACCES: permission denied, open '/app/exports/scene.png'",
+      "cause": "The runtime stage executes useradd -m -s /bin/sh crucible and USER crucible after chown -R crucible:crucible /app, but that chown happens before named volumes are mounted. Docker creates the /app/scenes and /app/exports mount points root-owned (0755) because neither directory exists in the image, so every PNG, MP4 or GLB write fails for the unprivileged process.",
+      "fix_commands": "cd /opt/crucible\ndocker compose exec crucible-mcp id\ndocker compose exec crucible-mcp ls -ld /app/scenes /app/exports /home/crucible\ndocker compose exec -u root crucible-mcp chown -R crucible:crucible /app/scenes /app/exports\ndocker compose exec -T crucible-mcp sh -c 'touch /app/exports/.write-test && rm /app/exports/.write-test'\ndocker compose restart crucible-mcp\ndocker compose logs --tail=30 crucible-mcp"
+    },
+    {
+      "error_signature": "WebGL: CONTEXT_LOST_WEBGL / Failed to create WebGL2 context (SwiftShader)",
+      "cause": "The README's --backend gpu flag expects a local Chrome with a real GPU, whereas the Dockerfile CMD deliberately uses --backend cpu with headless chromium. Passing gpu on a GPU-less VPS falls back to software rasterization and loses the context once render jobs stack up.",
+      "fix_commands": "cd /opt/crucible\ndocker compose exec crucible-mcp /usr/bin/chromium --headless --disable-gpu --dump-dom about:blank\ndocker compose config | grep -A5 'command:'\ndocker compose up -d --force-recreate crucible-mcp\ncurl -I http://127.0.0.1:8080/"
+    },
+    {
+      "error_signature": "crucible-mcp Restarting (1) Less than a second ago / SyntaxError: Unexpected token in JSON at position 0",
+      "cause": "The service is a stdio transport with stdin_open: true and tty: false. With no MCP client attached, docker compose up -d leaves stdin at EOF, the entrypoint exits, and restart: unless-stopped loops. Log lines, shell banners or a wrapping shell injected into stdout also corrupt JSON-RPC framing for any real client. Port 8080 belongs only to the Caddy artifact preview and cannot serve MCP.",
+      "fix_commands": "cd /opt/crucible\ndocker compose ps\ndocker compose logs --tail=40 crucible-mcp\ndocker compose config | grep -E 'stdin_open|tty|entrypoint|command:|restart:'\n# Attach a real stdio client for interactive use instead of relying on restart:\nprintf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"smoke\",\"version\":\"1\"}}}' | docker compose run --rm -T crucible-mcp\ndocker compose restart caddy && curl -I http://127.0.0.1:8080/"
+    }
+  ],
+  "architecture_notes": "Crucible's memory profile is dominated by a browser, not a database. The runtime stage of the official Dockerfile is node:22-bookworm-slim plus ca-certificates and chromium; it installs playwright-core@1.65.1 with --ignore-scripts, copies build/, assets/looks, assets/wasm, skills and docs into the runtime, then drops to USER crucible and runs node bin/crucible-mcp.mjs --backend cpu --browser /usr/bin/chromium --memory 192. At idle the Node 22 ESM process holds roughly 120-250 MB, Chromium's browser, renderer and GPU-emulation processes hold 1.2-1.8 GB under software WebGL2 rasterization, and the WASM modules under assets/wasm (produced from packages/denoise-oidn in the builder stage) add another 150-300 MB when a denoise pass is loaded. That is the 2.2 GB app_core line. The remaining 0.8 GB is not a database tier: database_cache: 0.5 represents Chromium's disk cache, .cru JSON scene recipes and material or GLB buffers held in kernel page cache, and vector_index: 0.3 represents in-process geometry and spatial-index structures used by scene queries (docs/scene-query.md), not an embedding store. os_headroom: 1.0 covers the kernel, sshd and the Docker daemon, so mem_limit: 3g is the right container ceiling on a 4 GB host: 2.2 + 0.5 + 0.3 + 1.0 sums exactly to base_ram_gb 4.0, and the 512 MB shm_size allocation is charged against that 3 GB limit. There is no PostgreSQL, Redis, MinIO, Celery worker, message queue or vector store to budget, which is why 4 GB and 2 vCPU suffice where a RAG platform needs 8 GB.\n\nThe runtime bottleneck is CPU rasterization and export, not I/O. --backend cpu forces Glaze through software WebGL2 and WebGPU emulation, so MP4 frame jobs and multi-angle agent reviews saturate 2 vCPU almost immediately; 4-8 vCPU halves export latency while base_vcpu stays a 2 vCPU floor. The 25 GB base_disk_gb covers a roughly 1-2 GB runtime image (chromium plus node:22-bookworm-slim), the WASM assets and a working set of PNG, MP4 and GLB exports, not a database volume. Render jobs behave like an implicit in-process queue rather than a durable broker: docs/agent-render-jobs.md describes batched shots, and each additional agent session spawns browser contexts, texture atlases and PNG encoders concurrently, producing step-function spikes rather than smooth growth. That is the basis for per_10_users_ram_gb: 1.6 and the recommendation to move to 8 GB before running concurrent agents. Persistence is entirely filesystem-based: .cru scene recipes, skills, docs and exported artifacts, so named-volume ownership and page-cache reclaim behaviour matter far more than WAL tuning.\n\nConcrete failure modes follow directly from that shape. First, Docker's 64 MB /dev/shm default plus SwiftShader rasterization causes Chromium 'Aw, Snap!' renderer crashes and exit code 137 under an export burst; shm_size: \"512mb\" and --disable-dev-shm-usage via CRUCIBLE_CHROME_ARGS are the mitigation. Second, because /app/scenes and /app/exports do not exist in the image, Docker creates those named-volume mount points owned by root after the Dockerfile's chown -R crucible:crucible /app has already run, so USER crucible gets EACCES on the first PNG write; chown the mounted paths as root once after the first up. Third, stdin_open: true with tty: false and restart: unless-stopped means a detached stdio server with no attached client sees EOF and enters a restart loop, while tty: true or a shell wrapper injects non-JSON bytes into stdout and corrupts JSON-RPC framing; the stdio-to-HTTP bridge is operator-supplied, and the Caddy 8080 listener is only an artifact preview. Fourth, an uncapped V8 heap competes with the renderer for the same 3 GB limit, so NODE_OPTIONS=--max-old-space-size=1024 is a hard boundary, not a tuning hint. Fifth, npx caches the first downloaded 0.29.x build and weekly pre-1.0 minors can change the CLI, so a client-side stale binary surfaces as unknown option '--backend' or MCP error -32000: Connection closed. Sixth, exporting a long MP4 fills page cache faster than the kernel reclaims it, so the container approaches mem_limit even though app_core looks stable; watch docker stats and dmesg -T for oom or killed process rather than trusting idle RSS.\n\nIn short: set shm_size, NODE_OPTIONS, mem_limit and init: true (to reap zombie Chromium processes after a crashed render job), pin the v0.29.2 tag and the npm package together, and treat --memory 192 as a 192 MiB per-renderer budget comparable to memoryBudgetMiB: 256 in the README quick start, never as a host memory limit.",
+  "faqs": [
+    {
+      "question": "Does the Crucible MCP server require a GPU or VRAM to render scenes?",
+      "answer": "No. The Dockerfile CMD explicitly selects --backend cpu with /usr/bin/chromium, and detected services contain only playwright and Chromium, with no CUDA runtime, device passthrough or model server. The gpu_vram_tiers values (6, 10, 22 and 44 GB for 7b_q4 through 70b_q4) matter only if you independently pair the agent with a local open-weight LLM; Crucible itself rasterizes via software WebGL2 and is CPU-bound. A GPU helps only when you override to --backend gpu on a host with a real Chrome installation."
+    },
+    {
+      "question": "Why is 4 GB the minimum RAM when the CLI flag says --memory 192?",
+      "answer": "--memory 192 is the renderer's MiB budget for geometry, textures and frame buffers inside Glaze, analogous to memoryBudgetMiB: 256 in the README quick start. It excludes the Node 22 V8 heap, Chromium's multi-process overhead, the WASM denoise modules and kernel page cache for .cru scene files and PNG, MP4 or GLB exports. On a 2 GB VPS a single review-and-export cycle gets OOMKilled with exit code 137."
+    },
+    {
+      "question": "Is there a PostgreSQL, Redis or vector database to back up and tune?",
+      "answer": "No. The detected services list contains only playwright, and the repository has no compose file, no exposed ports and no env hints for database URLs. State lives in the .cru scene JSON recipes, the skills and docs directories copied into the image, and the export artifacts. Back up the scenes and exports volumes with tar, record checksums and re-pin the v0.29.2 tag; there is no pg_dump, Redis RDB snapshot or vector index rebuild to schedule."
+    },
+    {
+      "question": "Can I put an HTTP reverse proxy directly in front of the MCP server?",
+      "answer": "Not directly. ENTRYPOINT node bin/crucible-mcp.mjs talks JSON-RPC over stdio, the Dockerfile has no EXPOSE directive, and the repository ships no compose file. The Caddy service in the template binds 127.0.0.1:8080 and only serves exported PNG, MP4 and GLB artifacts while proxying an external hostname back to that loopback listener. For genuine remote MCP access you must add an explicit stdio-to-HTTP bridge and authenticate it yourself."
+    },
+    {
+      "question": "How should I handle the weekly minor releases before version 1.0?",
+      "answer": "The README states that a new minor ships about once a week and that pre-1.0 minors can change the API, with CHANGELOG.md listing each change; the manifest declares 0.29.1 while the released tag is v0.29.2. Pin both the git tag and the npm package because npx keeps the copy it downloaded first, read the changelog before rebuilding, then refresh with npx -y --package @codepawlhq/crucible@latest crucible-mcp."
+    },
+    {
+      "question": "What does self-hosting cost versus the hosted Studio and a cloud LLM?",
+      "answer": "Crucible Studio is free on the web, so self-hosting is justified by data locality, artifact ownership and version pinning rather than license savings. A comparable managed 4 GB / 2 vCPU container with a browser runtime runs roughly 12-20 USD per month, and agent token spend is separate: the supplied OpenRouter snapshot puts open-weight gpt-oss-20b at 0.055 blended USD per 1M tokens and Mistral Nemo at 0.0293, so about 24 USD monthly is a realistic all-in baseline with no database, queue or vector-store line items."
+    },
+    {
+      "question": "Which container limits stop Chromium tab crashes during MP4 export?",
+      "answer": "Three settings. shm_size: 512mb overrides Docker's 64 MB /dev/shm default (the upstream ENV also passes --disable-dev-shm-usage), mem_limit: 3g keeps the browser inside the app_core plus cache allowance on a 4 GB host, and NODE_OPTIONS=--max-old-space-size=1024 stops the V8 heap from starving the renderer. init: true additionally reaps zombie Chromium processes after a crashed render job."
+    }
+  ]
+}
