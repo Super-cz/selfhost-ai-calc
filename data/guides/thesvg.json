@@ -1,0 +1,173 @@
+{
+  "slug": "thesvg",
+  "title": "theSVG Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "glincker/thesvg",
+  "repo_url": "https://github.com/glincker/thesvg",
+  "category": "MCP Servers",
+  "updated_at": "2026-12-19",
+  "verified_version": "thesvg@4.1.7",
+  "stars_snapshot": 3422,
+  "license": "MIT",
+  "summary": "theSVG is a MIT-licensed TypeScript monorepo on Next.js 16.4.6 that serves 8,100+ brand logos, cloud icons and flags through a localized web UI, npm packages, CDN, CLI and an MCP server, with no database, cache, queue or vector store in the repository. Self-hosting means building the pnpm workspace from source, because there is no official Dockerfile or Compose file, so the sizing problem is a build-time static-generation one rather than a stateful-service one.",
+  "verdict_150w": "theSVG is a build-heavy static asset library, not a stateful AI service: detected_services and exposed_ports are empty, with no database, cache, queue worker or vector index. A Next.js 16.4.6 pnpm workspace runs eight generators before emitting thousands of localized routes for 8,100+ SVGs and flags. Self-host only for an air-gapped, version-pinned MCP icon source or deterministic assets instead of the mutable @main jsDelivr branch; skip it if you just want logos in a browser, since thesvg.org is free. The floor is 4 GB RAM / 2 vCPU / 20 GB disk: a 2 GB host dies with a V8 heap OOM during next build, while a CI-built .next plus public under next start fits on 2 GB. Trade-off: has_dockerfile and has_compose are both false, so you own the multi-stage Dockerfile, build-time NEXT_PUBLIC_SITE_URL wiring, Caddy's upstream, and the TRADEMARK.md and LICENSING.md obligations for third-party marks. No GPU; the 20 USD/mo alternative is a managed Next.js host with CDN.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 0.25,
+    "base_vcpu": 2,
+    "base_disk_gb": 20,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 1.8,
+      "database_cache": 0.8,
+      "vector_index": 0.4,
+      "os_headroom": 1.0
+    },
+    "saas_cloud_equivalent_usd_mo": 20.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  web:\n    build:\n      context: .\n      dockerfile: Dockerfile\n      args:\n        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://thesvg.example.com}\n        NEXT_PUBLIC_POSTHOG_KEY: ${NEXT_PUBLIC_POSTHOG_KEY:-}\n    restart: unless-stopped\n    environment:\n      PORT: \"3000\"\n      NODE_ENV: production\n      NEXT_TELEMETRY_DISABLED: ${NEXT_TELEMETRY_DISABLED:-1}\n      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://thesvg.example.com}\n      NEXT_PUBLIC_POSTHOG_KEY: ${NEXT_PUBLIC_POSTHOG_KEY:-}\n    ports:\n      - \"127.0.0.1:3000:3000\"\n    healthcheck:\n      test: [\"CMD-SHELL\", \"wget -qO- http://127.0.0.1:3000/ >/dev/null || exit 1\"]\n      interval: 30s\n      timeout: 5s\n      retries: 5\n      start_period: 30s\n\n  caddy:\n    image: caddy:2-alpine\n    restart: unless-stopped\n    environment:\n      SITE_DOMAIN: ${SITE_DOMAIN:-thesvg.example.com}\n    ports:\n      - \"80:80\"\n      - \"443:443\"\n    volumes:\n      - ./Caddyfile:/etc/caddy/Caddyfile:ro\n      - caddy_data:/data\n      - caddy_config:/config\n    depends_on:\n      web:\n        condition: service_healthy\n\nvolumes:\n  caddy_data:\n  caddy_config:\n",
+    "default_port": 3000,
+    "container_service_name": "web",
+    "env_vars": [
+      {
+        "name": "PORT",
+        "default": "3000",
+        "description": "HTTP bind port honored by next start from the package.json start script; the dev script instead hardcodes next dev --port 3333, so production loopback publication, the healthcheck and the Caddy upstream must all use 3000.",
+        "required": true
+      },
+      {
+        "name": "NODE_ENV",
+        "default": "production",
+        "description": "Selects the production Next.js runtime for ./node_modules/.bin/next start; never set development in the deployed runtime container.",
+        "required": true
+      },
+      {
+        "name": "NEXT_PUBLIC_SITE_URL",
+        "default": "https://thesvg.example.com",
+        "description": "Canonical origin for the self-hosted deployment, passed as a Docker build ARG into the builder stage before RUN pnpm build because Next.js inlines every NEXT_PUBLIC_* value at build time. Editing .env alone cannot rewrite absolute URLs baked into .next, generated feeds or llms.txt; an --no-cache rebuild is required. Keep it equal to SITE_DOMAIN and the CNAME canonical host. Upstream env_hints is empty, so the NEXT_* names here are operator-injected Next.js conventions rather than repository-detected configuration.",
+        "required": true
+      },
+      {
+        "name": "NEXT_TELEMETRY_DISABLED",
+        "default": "1",
+        "description": "Official Next.js switch that disables build and runtime telemetry, so an air-gapped MCP host makes no outbound analytics calls.",
+        "required": false
+      },
+      {
+        "name": "NEXT_PUBLIC_POSTHOG_KEY",
+        "default": "",
+        "description": "Optional key for the posthog-js client initialized in the root instrumentation-client.ts; leave empty to keep client telemetry off on an internal deployment. Passed as a build ARG for the same inlining reason as NEXT_PUBLIC_SITE_URL.",
+        "required": false
+      },
+      {
+        "name": "SITE_DOMAIN",
+        "default": "thesvg.example.com",
+        "description": "Consumed only by the caddy service through the {$SITE_DOMAIN:thesvg.example.com} placeholder in the authored Caddyfile; it selects the site address for automatic HTTPS certificate issuance on published ports 80 and 443. The Node process never reads it.",
+        "required": true
+      }
+    ],
+    "reverse_proxy_caddyfile": "{$SITE_DOMAIN:thesvg.example.com} {\n  encode zstd gzip\n  @assets path *.svg *.css *.js *.woff2 *.webp *.png\n  header @assets Cache-Control \"public, max-age=31536000, immutable\"\n  reverse_proxy web:3000\n}\n"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Pin the verified tag and author the missing multi-stage Dockerfile",
+      "description": "The repository has has_dockerfile false, has_compose false and empty env_hints, so clone the real release tag thesvg@4.1.7 and write a Node 22 multi-stage Dockerfile that executes the actual eight-generator pnpm build chain from package.json. Copy the entire tagged tree behind a .dockerignore so every package.json referenced by pnpm-workspace.yaml is present before pnpm install --frozen-lockfile. Declare NEXT_PUBLIC_SITE_URL and NEXT_PUBLIC_POSTHOG_KEY as build ARGs before RUN pnpm build because Next.js inlines those values at build time; the 3 GB V8 heap cap stops a build-time OOM on a 4 GB host. Only the runtime stage ships node_modules, .next and public.",
+      "commands": "git clone --branch thesvg@4.1.7 --depth 1 https://github.com/glincker/thesvg.git /opt/thesvg\ncd /opt/thesvg\ncat > .dockerignore <<'EOF'\n.git\n.github\nnode_modules\n**/node_modules\n.next\n*.log\nEOF\ncat > Dockerfile <<'EOF'\nFROM node:22-alpine AS build\nWORKDIR /app\nRUN corepack enable\nCOPY . .\nRUN pnpm install --frozen-lockfile\nARG NEXT_PUBLIC_SITE_URL=https://thesvg.example.com\nARG NEXT_PUBLIC_POSTHOG_KEY=\nENV NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL NEXT_PUBLIC_POSTHOG_KEY=$NEXT_PUBLIC_POSTHOG_KEY\nENV NODE_OPTIONS=--max-old-space-size=3072 NEXT_TELEMETRY_DISABLED=1\nRUN pnpm build\nFROM node:22-alpine AS runtime\nWORKDIR /app\nENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000\nCOPY --from=build /app/package.json /app/next.config.ts ./\nCOPY --from=build /app/node_modules ./node_modules\nCOPY --from=build /app/.next ./.next\nCOPY --from=build /app/public ./public\nEXPOSE 3000\nCMD [\"./node_modules/.bin/next\", \"start\"]\nEOF\ngit describe --tags --always"
+    },
+    {
+      "step_title": "2. Write .env, compose.yaml and the Caddyfile with loopback-only host binding",
+      "description": "Only Caddy publishes 80 and 443 publicly. The Next.js origin is published on host loopback 127.0.0.1:3000 for operator smoke tests, but Caddy must reach it as web:3000 over the compose network: 127.0.0.1 inside the caddy container is Caddy's own loopback, not the host. depends_on with condition: service_healthy removes the startup 502 window, and the build args carry NEXT_PUBLIC_SITE_URL into the image. Immutable SVG responses get a one-year Cache-Control header at the edge, keeping repeated MCP and CDN-style reads off the Node process.",
+      "commands": "cd /opt/thesvg\ncat > .env <<'EOF'\nSITE_DOMAIN=thesvg.example.com\nNEXT_PUBLIC_SITE_URL=https://thesvg.example.com\nNEXT_TELEMETRY_DISABLED=1\nNEXT_PUBLIC_POSTHOG_KEY=\nEOF\ncat > compose.yaml <<'EOF'\nservices:\n  web:\n    build:\n      context: .\n      dockerfile: Dockerfile\n      args:\n        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://thesvg.example.com}\n        NEXT_PUBLIC_POSTHOG_KEY: ${NEXT_PUBLIC_POSTHOG_KEY:-}\n    restart: unless-stopped\n    environment:\n      PORT: \"3000\"\n      NODE_ENV: production\n      NEXT_TELEMETRY_DISABLED: ${NEXT_TELEMETRY_DISABLED:-1}\n      NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-https://thesvg.example.com}\n      NEXT_PUBLIC_POSTHOG_KEY: ${NEXT_PUBLIC_POSTHOG_KEY:-}\n    ports: [\"127.0.0.1:3000:3000\"]\n    healthcheck:\n      test: [\"CMD-SHELL\", \"wget -qO- http://127.0.0.1:3000/ >/dev/null || exit 1\"]\n      interval: 30s\n      retries: 5\n      start_period: 30s\n  caddy:\n    image: caddy:2-alpine\n    restart: unless-stopped\n    environment:\n      SITE_DOMAIN: ${SITE_DOMAIN:-thesvg.example.com}\n    ports: [\"80:80\", \"443:443\"]\n    volumes:\n      - ./Caddyfile:/etc/caddy/Caddyfile:ro\n      - caddy_data:/data\n      - caddy_config:/config\n    depends_on:\n      web:\n        condition: service_healthy\nvolumes:\n  caddy_data:\n  caddy_config:\nEOF\ncat > Caddyfile <<'EOF'\n{$SITE_DOMAIN:thesvg.example.com} {\n  encode zstd gzip\n  @assets path *.svg *.css *.js *.woff2 *.webp *.png\n  header @assets Cache-Control \"public, max-age=31536000, immutable\"\n  reverse_proxy web:3000\n}\nEOF\ndocker compose config >/dev/null && echo compose-valid"
+    },
+    {
+      "step_title": "3. Build the image on a 4 GB host and start both containers",
+      "description": "There is no database migration, Redis warm-up or vector index initialization to wait for. The only slow step is the eight-generator chain plus next build, so build the web image separately before bringing up Caddy and watch builder logs for the V8 heap ceiling. Confirm real free memory and disk headroom on the 20 GB volume before starting; a burstable VPS that only bursts RAM will be OOM-killed mid-build.",
+      "commands": "cd /opt/thesvg\nfree -m\ndf -h /\ndocker compose build --progress=plain web\ndocker compose up -d\ndocker compose ps\ndocker compose logs --tail=80 web"
+    },
+    {
+      "step_title": "4. Verify the origin, a real icon path and the TLS edge",
+      "description": "The README serves logos from public/icons/<brand>/default.svg, so /icons/google/default.svg and /icons/docker/default.svg are concrete smoke-test paths. Check the loopback origin first, then the Caddy edge and the compose-network upstream, then live container memory. A failing external check with a healthy loopback origin is a proxy, DNS or ACME problem, not a Next.js problem.",
+      "commands": "cd /opt/thesvg\ncurl -fsSI http://127.0.0.1:3000/ | head -n 12\ncurl -fsSI http://127.0.0.1:3000/icons/google/default.svg | head -n 12\ncurl -fsSI https://thesvg.example.com/icons/docker/default.svg | head -n 12\ndocker compose exec caddy sh -c 'wget -qO- http://web:3000/icons/google/default.svg | head -c 80'\ndocker compose exec caddy caddy validate --config /etc/caddy/Caddyfile\ndocker stats --no-stream"
+    },
+    {
+      "step_title": "5. Assert artifact reproducibility and wire MCP clients to the pinned origin",
+      "description": "Because there is no stateful application volume to back up, reproducibility is the deployment contract: record the commit and tag, confirm the generated icon count inside the runtime image, verify the generated feed and llms.txt artifacts, and point MCP-capable clients such as VS Code, Raycast or Claude Desktop at the self-hosted origin documented in docs/ instead of the mutable @main jsDelivr branch. Keep .env, Caddyfile, Dockerfile, compose.yaml and the pinned tag under version control.",
+      "commands": "cd /opt/thesvg\ngit rev-parse HEAD\ngit describe --tags --always\ndocker compose exec web ./node_modules/.bin/next --version\ndocker compose exec web sh -c 'find public/icons -name default.svg | wc -l'\ndocker compose exec web sh -c 'ls -la public/llms.txt public/feed* 2>/dev/null || true'\ndocker compose config | grep -E 'NEXT_PUBLIC_SITE_URL|SITE_DOMAIN'\ndocker compose images"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory (during next build or a tsx generator)",
+      "cause": "pnpm build runs eight generators then statically renders 8,100+ icon routes across 12 locales, shiki highlighting and generated feeds in one Node 22 process. A 2 GB VPS without swap OOM-kills the builder before .next is emitted; the kernel OOM killer and the V8 heap-limit message are distinguishable in dmesg.",
+      "fix_commands": "# Distinguish kernel OOM from the V8 ceiling, add swap, cap the heap below physical RAM, rebuild:\nfree -m && dmesg -T | grep -i -E 'oom|killed process' | tail -n 10\nsudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile\ncd /opt/thesvg\nsed -i 's/--max-old-space-size=3072/--max-old-space-size=3584/' Dockerfile\ndocker compose build --no-cache web && docker compose up -d\ndocker stats --no-stream"
+    },
+    {
+      "error_signature": "ERR_PNPM_OUTDATED_LOCKFILE: Cannot install with frozen-lockfile because pnpm-lock.yaml is not up to date with package.json",
+      "cause": "The pnpm version corepack activated does not match the packageManager pin or lockfile format, or a local install regenerated pnpm-lock.yaml after a package.json edit. With COPY . . in the Dockerfile the whole tagged workspace is present, so a missing workspace manifest is no longer the likely culprit.",
+      "fix_commands": "cd /opt/thesvg\nPM=$(node -p \"require('./package.json').packageManager\"); echo \"$PM\"\ncorepack enable && corepack prepare \"$PM\" --activate\ngit diff --stat -- package.json pnpm-lock.yaml pnpm-workspace.yaml\ngit checkout -- package.json pnpm-lock.yaml pnpm-workspace.yaml\npnpm --version && pnpm install --frozen-lockfile\ndocker compose build --no-cache web"
+    },
+    {
+      "error_signature": "Error: listen EADDRINUSE: address already in use :::3333 / Error response from daemon: Bind for 127.0.0.1:3000 failed: port is already allocated",
+      "cause": "The package.json dev script hardcodes next dev --port 3333 and starts by killing whatever holds that port, while the production stack publishes host loopback 127.0.0.1:3000:3000. A leftover pnpm dev listener, or a second compose stack from another project directory, collides with one of the two ports.",
+      "fix_commands": "lsof -ti:3333 | xargs -r kill -9\nss -ltnp | grep -E ':(3000|3333)\\b' || true\ncd /opt/thesvg && docker compose down\ndocker compose up -d && docker compose ps"
+    },
+    {
+      "error_signature": "curl: (7) Failed to connect to 127.0.0.1 port 3000 / 502 Bad Gateway from Caddy",
+      "cause": "The Caddyfile upstream is web:3000 on the compose network. Caddy returns 502 if the web container is still unhealthy, exited during startup, or if someone rewrote the upstream to 127.0.0.1:3000, which inside the caddy container resolves to Caddy itself rather than the host loopback publication. A 502 with a healthy origin can also be a TLS/ACME or DNS issue at the edge.",
+      "fix_commands": "cd /opt/thesvg\ndocker compose ps\ndocker compose logs --tail=60 web\ngrep -n 'reverse_proxy' Caddyfile\ndocker compose exec web sh -c 'wget -qO- http://127.0.0.1:3000/ | head -c 120'\ndocker compose exec caddy sh -c 'wget -qO- http://web:3000/ | head -c 120'\ndocker compose exec caddy caddy validate --config /etc/caddy/Caddyfile\ndocker compose up -d --force-recreate"
+    },
+    {
+      "error_signature": "404 Not Found on /icons/google/default.svg (ENOENT: no such file or directory, open '/app/public/icons/google/default.svg')",
+      "cause": "The image was built with a shortcut such as next build alone, skipping node scripts/ui/emit-svgs.mjs and the rest of the eight-generator pnpm build chain, so public/icons was never emitted into the runtime stage. Next.js snapshots public/ at build time, so files created on the host after the image was built are invisible to the container.",
+      "fix_commands": "cd /opt/thesvg\ndocker compose exec web sh -c 'find public/icons -name default.svg | wc -l'\ngrep -n '\"build\"\\|\"ui:svgs\"' package.json\ndocker compose build --no-cache web\ndocker compose up -d --force-recreate web\ndocker compose exec web sh -c 'find public/icons -name default.svg | wc -l'\ncurl -fsSI http://127.0.0.1:3000/icons/google/default.svg | head -n 5"
+    },
+    {
+      "error_signature": "Error: Invalid src prop (https://cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google/default.svg) on `next/image`, hostname \"cdn.jsdelivr.net\" is not configured under images in your `next.config.js`",
+      "cause": "README preview blocks reference remote cdn.jsdelivr.net URLs, and generated feeds derive absolute links from NEXT_PUBLIC_SITE_URL. A mismatched site URL or an unconfigured remote image pattern makes Next.js reject the hostname at render time. Because NEXT_PUBLIC_* values are inlined during pnpm build, recreating the container without rebuilding changes nothing.",
+      "fix_commands": "cd /opt/thesvg\ngrep -n 'remotePatterns\\|images\\|NEXT_PUBLIC_SITE_URL' next.config.ts src -r | head -n 20\ngrep -n 'NEXT_PUBLIC_SITE_URL\\|SITE_DOMAIN' .env\nsed -i 's|^NEXT_PUBLIC_SITE_URL=.*|NEXT_PUBLIC_SITE_URL=https://thesvg.example.com|' .env\ndocker compose build --no-cache --build-arg NEXT_PUBLIC_SITE_URL=https://thesvg.example.com web\ndocker compose up -d --force-recreate web\ndocker compose logs --tail=40 web\ncurl -fsSI https://thesvg.example.com/icons/google/default.svg | head -n 5"
+    },
+    {
+      "error_signature": "Error: ENOSPC: no space left on device / failed to solve: write /app/.next/server/app/en/icon/page.js: no space left on device",
+      "cause": "The builder holds the full pnpm node_modules, the pnpm content-addressed store, .next output for thousands of localized routes, public/icons and generated drawio, excalidraw, feed and llms.txt artifacts, plus Docker layer and build cache. On the 20 GB disk floor, a second --no-cache build without pruning can double the layers; Caddy's caddy_data volume also grows with ACME certificates.",
+      "fix_commands": "cd /opt/thesvg\ndf -h / /var/lib/docker\ndocker system df\ndocker builder prune -af --filter 'until=24h'\ndocker image prune -f\ndocker compose build --no-cache web\ndocker compose up -d --force-recreate\ndf -h /"
+    }
+  ],
+  "architecture_notes": "Memory footprint and budget. detected_services, exposed_ports and env_hints are all empty, so the four-slot breakdown describes one Node.js process plus an edge proxy, not a container fleet. app_core 1.8 GB covers next start, the Node 22 runtime, the generated route manifest and i18next catalogs for 12 locales. database_cache 0.8 GB is not PostgreSQL shared_buffers: it is the kernel page cache holding public/icons/**/default.svg, generated JSON feeds, llms.txt and the pnpm content-addressed store. vector_index 0.4 GB represents the Fuse.js fuzzy-search index plus icon-tone metadata, a lexical index evaluated in the browser, not dense embeddings; there is no Qdrant, pgvector or embedding model in this repository. os_headroom 1.0 GB absorbs page-cache pressure and Caddy. The slots sum to exactly 1.8 + 0.8 + 0.4 + 1.0 = 4.0 GB, matching base_ram_gb 4.0 with no hidden reserve. base_vcpu 2 is the floor because next build parallelizes static generation across worker processes and a single vCPU turns the eight-generator chain into a serial, timeout-prone build; base_disk_gb 20 is the floor for node_modules, .next, the 8,100+ SVG corpus, generated libraries and Docker build cache, with only Caddy's /data volume needing persistence.\n\nRuntime bottlenecks and failure modes. The expensive phase is build, not serve. pnpm build chains eight tsx and Node generators before next build: static generation multiplies each of the 8,100+ icons by collection, tone, UI-framework and locale routes, while shiki highlighting and @tanstack/react-virtual payloads inflate the bundle. V8 heap peaks there, which is why a 2 GB VPS without swap dies with a heap-limit error or is killed by the kernel OOM killer. At runtime requests are filesystem reads: no DB connection pool, no Celery or Redis queue workers, no ingestion spikes, no authoritative index rebuilds and no queue backlogs to drain. That makes per-10-users growth small at 0.25 GB and mostly page cache. Concrete failure modes, in order of likelihood: (1) Caddy 502 because reverse_proxy was pointed at 127.0.0.1:3000 from inside the caddy container, where loopback is Caddy itself, instead of web:3000 on the compose network; the host loopback publication is only for operator smoke tests; (2) 404 on /icons/<brand>/default.svg because a partial build skipped node scripts/ui/emit-svgs.mjs and the runtime stage never received public/icons; (3) stale thesvg.org or jsDelivr absolute URLs in generated feeds and llms.txt because NEXT_PUBLIC_SITE_URL was changed in .env but never passed as a Docker build ARG before RUN pnpm build, so the inlined value in .next survived; (4) ERR_PNPM_OUTDATED_LOCKFILE from corepack activating a pnpm version that disagrees with the packageManager pin or lockfile format, which is why the Dockerfile copies the whole tagged tree behind a .dockerignore; (5) EADDRINUSE on 3333 from the dev script, or a Docker port-allocation error on host loopback 3000 from a second compose stack; (6) ENOSPC when build layers, the pnpm store and .next output exceed the 20 GB disk floor; (7) Caddy ACME certificate issuance failing on ports 80 and 443 when SITE_DOMAIN does not resolve to the host, which looks like an application outage but is a DNS problem; (8) clients caching one-year immutable SVG responses from an older tag after a redeploy, so the pinned tag must change with the asset corpus.\n\nPersistence and OOM pitfalls. public/, public/icons, .next/ and the generated llms-txt, drawio and excalidraw libraries are reproducible build artifacts, not state. Pin the tag thesvg@4.1.7, rebuild with --no-cache on every release and regenerate instead of backing up application volumes; only .env, the Caddyfile, compose.yaml, the Dockerfile and the pinned tag need durable storage, while caddy_data and caddy_config hold TLS certificates and config. MCP tool calls are stateless reads against that artifact, and the CDN path in the README pins the mutable @main branch, making a self-hosted tag the deterministic option. Verify the artifact with find public/icons -name default.svg | wc -l before switching traffic, since a partial build silently turns icon requests into 404s. A client-side LLM adds token cost, not host RAM: open-weight models in the pricing snapshot run 0.0293 USD (Mistral Nemo) to 0.055 USD (gpt-oss-20b) blended per 1M tokens. If you attach a local quant model, keep it on a separate inference box; the 6, 10, 22 and 44 GB VRAM tiers are not for this container. Finally, the code is MIT but the marks are third-party trademarks, so TRADEMARK.md, LICENSING.md and THIRD_PARTY_NOTICES.md impose a governance obligation that no amount of RAM tuning removes.",
+  "faqs": [
+    {
+      "question": "Does self-hosting theSVG require a GPU or a local LLM?",
+      "answer": "No. requires_gpu is false because icon search is deterministic Fuse.js fuzzy matching over generated SVGs, not embedding inference. The MCP server only returns brand assets and metadata; the LLM lives in the client. If an agent needs to reason about results, the OpenRouter snapshot offers cheap open-weight options such as mistralai/mistral-nemo at 0.0293 USD blended per 1M tokens and openai/gpt-oss-20b at 0.055 USD. The gpu_vram_tiers of 6, 10, 22 and 44 GB apply only if you deliberately colocate a 7B/14B/32B/70B Q4 model, which we recommend against on a 4 GB host."
+    },
+    {
+      "question": "Why 4 GB RAM when there is no Postgres, Redis or vector database?",
+      "answer": "The floor is set by build, not by steady-state serving. The package.json build script runs node scripts/ui/emit-svgs.mjs, node scripts/brand-kit.mjs and six tsx generators before next build, rendering thousands of localized icon routes in one Node process. On a 4 GB / 2 vCPU host with a 3 GB heap cap this succeeds; on 2 GB it OOM-kills. next start itself sits near 1.2-1.6 GB. You can lower the runtime requirement to 2 GB by building .next and public in CI or on a larger machine and shipping only the runtime stage."
+    },
+    {
+      "question": "Which port should the reverse proxy use, 3000 or 3333?",
+      "answer": "Use 3000 in production. The dev script hardcodes next dev --port 3333 and even kills the incumbent process with lsof -ti:3333, but the start script is plain next start, whose default is 3000 and which honors PORT. The compose template publishes 127.0.0.1:3000:3000 for local smoke tests, the web healthcheck probes 127.0.0.1:3000 from inside the web container, and the Caddyfile does reverse_proxy web:3000 over the compose network. Pointing Caddy at 127.0.0.1:3000 would hit Caddy's own loopback and yield 502. On a development box, clear the stale dev listener with lsof -ti:3333 | xargs -r kill -9 before starting the stack."
+    },
+    {
+      "question": "What is the persistence and backup story for an MCP deployment?",
+      "answer": "There are no stateful volumes for a database, object store or search index; the only named volumes in compose.yaml hold Caddy TLS certificates and config. Everything the web container serves is regenerated from the pinned tag and pnpm-lock.yaml, so back up .env, the Caddyfile, compose.yaml, the Dockerfile and the exact commit hash rather than container data. Regenerate with pnpm build during each release via an --no-cache image rebuild and verify with find public/icons -name default.svg | wc -l before switching traffic, since a partial build silently turns icon requests into 404s."
+    },
+    {
+      "question": "Can I just use the jsDelivr CDN instead of running the stack?",
+      "answer": "For most frontend use, yes: the README serves logos from cdn.jsdelivr.net/gh/glincker/thesvg@main/public/icons/google/default.svg at zero cost, and the managed thesvg.org site needs no operations at all. Self-hosting earns its keep when you need an air-gapped or offline MCP tool, a version-pinned asset set instead of a mutable @main branch, your own canonical URLs in generated feeds and llms.txt, or control over outbound telemetry via NEXT_TELEMETRY_DISABLED and an empty NEXT_PUBLIC_POSTHOG_KEY. A small CDN or Caddy cache layer already delivers most of the performance benefit."
+    },
+    {
+      "question": "Are the logos themselves MIT-licensed like the code?",
+      "answer": "The repository code is MIT, but the brand marks are third-party trademarks. Root files TRADEMARK.md, LEGAL.md, LICENSING.md, DISCLAIMER.md and THIRD_PARTY_NOTICES.md exist precisely to separate the code license from logo attribution and usage restrictions. An internal, self-hosted icon lookup for your own engineering team is low risk; republishing the corpus as a public mirror or bundling marks into a commercial product warrants legal review. This is a governance catch, not a compute or memory catch."
+    },
+    {
+      "question": "Why do generated feeds and llms.txt still contain thesvg.org URLs after I changed .env?",
+      "answer": "Next.js inlines every NEXT_PUBLIC_* value into the bundles and static output at build time, so the runtime environment block in compose.yaml is only a convenience mirror; it cannot rewrite .next after the image exists. NEXT_PUBLIC_SITE_URL is declared as a build ARG in the builder stage and passed through compose build.args before RUN pnpm build. Edit .env, then run docker compose build --no-cache --build-arg NEXT_PUBLIC_SITE_URL=https://thesvg.example.com web followed by docker compose up -d --force-recreate web. Verify with docker compose config and the deployed feed, and keep the value aligned with SITE_DOMAIN and the CNAME canonical host. The upstream env_hints list is empty, which is why these names are operator-injected Next.js conventions rather than configuration detected in the repository."
+    }
+  ]
+}
