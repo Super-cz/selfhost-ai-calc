@@ -1,0 +1,202 @@
+{
+  "slug": "molio",
+  "title": "Molio Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "zhuzhaoyun/Molio",
+  "repo_url": "https://github.com/zhuzhaoyun/Molio",
+  "category": "MCP Servers",
+  "updated_at": "2026-12-20",
+  "verified_version": "v0.4.12",
+  "stars_snapshot": 446,
+  "license": "Modified Apache 2.0",
+  "summary": "Molio is a local-first TypeScript knowledge base that turns Obsidian vaults, PDFs and web clips into a linked Markdown wiki that Claude Code, Codex and other agents query through the @molio/cli MCP server. The v0.4.12 Docker deployment collapses the daemon, static web bundle, embedded better-sqlite3 database and globally installed Claude Code CLI into a single Node 24 container on port 3100, with no Postgres, Redis or vector-store sidecars.",
+  "verdict_150w": "Self-host Molio if you run a NAS or small VPS and want notes to remain plain Markdown on a disk you control. The v0.4.12 stack is one registry.cn-guangzhou.aliyuncs.com/zzykj/molio:latest container on port 3100: Node 24 daemon, static web bundle, better-sqlite3 store and Claude Code CLI, with /vaults bind mounted. No Postgres, Redis or vector sidecar. 2 GB is the idle boot floor; 4 GB and 2 vCPU is the working baseline for one agent plus wiki indexing, 8 GB for parallel sessions or million-word digests. Inference goes to an Anthropic-compatible endpoint (DeepSeek, Alibaba Bailian), so no GPU is needed. Choose the desktop app or a managed agent workspace if you require SSO, multi-tenancy, horizontal scaling or Docling OCR ingestion. The primary operational trade-off is privilege alignment: the entrypoint must auto-detect the /vaults owner or receive PUID/PGID, because Claude Code refuses --dangerously-skip-permissions as root and a root-owned 755 mount silently degrades vault provisioning. Model keys are secondary, set under Settings > Runtime.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 2.0,
+    "base_vcpu": 2,
+    "base_disk_gb": 25,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 1.6,
+      "database_cache": 0.7,
+      "vector_index": 0.9,
+      "os_headroom": 0.8
+    },
+    "saas_cloud_equivalent_usd_mo": 32.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  molio:\n    image: registry.cn-guangzhou.aliyuncs.com/zzykj/molio:latest\n    # build: .   # local development: docker compose up -d --build\n    container_name: molio\n    ports:\n      - \"127.0.0.1:${MOLIO_PORT:-3100}:3100\"\n    volumes:\n      - molio-data:/home/molio/.molio\n      - molio-claude:/home/molio/.claude\n      - ${MOLIO_VAULT_PATH:-./vaults}:/vaults\n    env_file: .env\n    environment:\n      - MOLIO_PORT=3100\n    restart: unless-stopped\n\nvolumes:\n  molio-data:\n  molio-claude:",
+    "default_port": 3100,
+    "container_service_name": "molio",
+    "env_vars": [
+      {
+        "name": "MOLIO_PORT",
+        "default": "3100",
+        "description": "Port 3100 end to end. Upstream compose publishes \"${MOLIO_PORT:-3100}:3100\" (host side interpolated from .env) but hardcodes MOLIO_PORT=3100 in the environment block for the daemon; the Dockerfile also sets ENV MOLIO_PORT=3100, EXPOSE 3100 and a HEALTHCHECK fetching http://localhost:3100/api/health. Changing the .env value therefore only remaps the published host port, never the container-side listener, and Caddy's reverse_proxy 127.0.0.1:3100 must change in lockstep.",
+        "required": true
+      },
+      {
+        "name": "MOLIO_VAULT_PATH",
+        "default": "./vaults",
+        "description": "Host directory holding the Markdown corpus, bind mounted to /vaults by compose (default ./vaults). This is a host-side compose variable: the entrypoint detects ownership from the container-side path /vaults or MOLIO_DEFAULT_VAULT_PATH and only uses MOLIO_VAULT_PATH to print the host-side chown hint when its writability probe fails.",
+        "required": true
+      },
+      {
+        "name": "MOLIO_DEFAULT_VAULT_PATH",
+        "default": "/vaults",
+        "description": "Container-side path of the default knowledge base created on first boot. Use /vaults/notes to target a subfolder; docker-entrypoint.sh prefers this directory (when it exists) for auto-detecting the runtime uid/gid and for its gosu writability probe, otherwise it falls back to /vaults. Passed through by env_file: .env.",
+        "required": false
+      },
+      {
+        "name": "PUID",
+        "default": "1000",
+        "description": "Runtime uid for the molio user. An explicit value wins over the auto-detected owner of the vault directory; usermod -o -u and groupmod -o -g align the user while the entrypoint is still root, before exec gosu molio drops privileges. Leave unset for normal single-mount deployments.",
+        "required": false
+      },
+      {
+        "name": "PGID",
+        "default": "1000",
+        "description": "Runtime gid for the molio group, paired with PUID. Needed when mounting multiple directories with different owners or forcing a fixed NAS identity.",
+        "required": false
+      },
+      {
+        "name": "ANTHROPIC_BASE_URL",
+        "default": "https://api.deepseek.com/anthropic",
+        "description": "Anthropic-compatible endpoint used by the bundled Claude Code CLI; also documented for Alibaba Bailian token-plan. Point this at a local gateway for optional_local_llm without a GPU inside the molio container.",
+        "required": false
+      },
+      {
+        "name": "ANTHROPIC_AUTH_TOKEN",
+        "default": "",
+        "description": "Bearer token for the Anthropic-compatible endpoint, paired with ANTHROPIC_BASE_URL (DeepSeek or Alibaba Bailian token plan). May be left empty and entered later under Settings > Runtime in the web UI instead of in .env.",
+        "required": false
+      },
+      {
+        "name": "ANTHROPIC_API_KEY",
+        "default": "",
+        "description": "Anthropic official API key (sk-ant-api03-...), documented as method A in .env.example; the DeepSeek method C also sets it alongside ANTHROPIC_AUTH_TOKEN. Optional because model credentials can be configured in Settings > Runtime.",
+        "required": false
+      },
+      {
+        "name": "MOLIO_AUTH_URL",
+        "default": "https://auth.molio.cn",
+        "description": "Optional cloud authentication service for email-code login; can be overridden to a self-hosted @molio/cloud instance from apps/cloud. Local features work without logging in.",
+        "required": false
+      },
+      {
+        "name": "MOLIO_STATIC_DIR",
+        "default": "/app/web",
+        "description": "Filesystem path of the compiled web bundle copied from --from=builder /app/apps/web/dist; the daemon serves it directly, so no nginx or Next.js container is needed. Already supplied as ENV MOLIO_STATIC_DIR=/app/web in the Dockerfile; override only if you relocate that directory.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "molio.example.com {\n  reverse_proxy 127.0.0.1:3100 {\n    flush_interval -1\n    transport http {\n      read_timeout 300s\n      write_timeout 300s\n    }\n  }\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Verify host prerequisites and prepare the vault directory",
+      "description": "Docker Engine with Compose v2 on a linux/amd64 or linux/arm64 host is the only prerequisite; Node 24 lives inside the image. The entrypoint probes /vaults writability as the unprivileged molio user, so align the bind-mount owner before first boot and confirm you have the 4 GB RAM baseline.",
+      "commands": "docker --version && docker compose version\nsudo mkdir -p /data/molio/vaults\nsudo stat -c '%u:%g (mode %a)' /data/molio/vaults\nsudo chown -R 1000:1000 /data/molio/vaults\nfree -m && df -h /data/molio"
+    },
+    {
+      "step_title": "2. Check out the verified tag and generate .env from the shipped template",
+      "description": "Clone tag v0.4.12 and copy .env.example to .env. Model credentials stay optional because the web UI exposes Settings > Runtime; the essential value is the host vault path. Leave PUID, PGID and MOLIO_DEFAULT_VAULT_PATH unset so docker-entrypoint.sh can auto-detect the /vaults owner. The compose environment hardcodes MOLIO_PORT=3100 for the daemon, matching the image HEALTHCHECK at http://localhost:3100/api/health; only the published host side is interpolated from .env.",
+      "commands": "git clone --branch v0.4.12 --depth 1 https://github.com/zhuzhaoyun/Molio.git /opt/molio\ncd /opt/molio\ncp .env.example .env\ncat <<'EOF' >> .env\nMOLIO_VAULT_PATH=/data/molio/vaults\nMOLIO_PORT=3100\nEOF\ndocker compose config --quiet"
+    },
+    {
+      "step_title": "3. Harden the published port with a Compose override",
+      "description": "The upstream docker-compose.yml publishes the host port on all interfaces. Override only the ports key to bind 127.0.0.1 so Caddy is the sole public listener, without forking the tracked compose file or changing the real image and volume definitions.",
+      "commands": "cd /opt/molio\ncat > docker-compose.override.yml <<'EOF'\nservices:\n  molio:\n    ports:\n      - \"127.0.0.1:${MOLIO_PORT:-3100}:3100\"\nEOF\ndocker compose config | grep -A3 ports"
+    },
+    {
+      "step_title": "4. Start the single container and confirm uid alignment and health",
+      "description": "docker-entrypoint.sh starts as root only to run groupmod/usermod -o, chown the two named volumes, log the chosen uid and exec gosu molio node dist/src/index.js. Read the first-boot log for the auto-detected owner line and any writability warning before exposing the service.",
+      "commands": "cd /opt/molio\ndocker compose up -d\ndocker compose logs molio --tail=80 | grep -i -E 'entrypoint|uid=|WARNING|error'\ndocker compose ps --format '{{.Name}} {{.Status}}'\ndocker inspect --format '{{.State.Health.Status}}' molio\ncurl -fsS http://127.0.0.1:3100/api/health"
+    },
+    {
+      "step_title": "5. Configure the model, add TLS termination and record a memory baseline",
+      "description": "Append the Anthropic-compatible endpoint and token, then recreate the container so env_file is re-read. Install the Caddyfile with flush_interval -1 so streamed agent output is not buffered, and capture docker stats as the headroom baseline for later capacity decisions.",
+      "commands": "cd /opt/molio\nprintf 'ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic\\nANTHROPIC_AUTH_TOKEN=%s\\n' \"$ANTHROPIC_AUTH_TOKEN\" >> .env\ndocker compose up -d --force-recreate\nsudo tee /etc/caddy/Caddyfile >/dev/null <<'EOF'\nmolio.example.com {\n  reverse_proxy 127.0.0.1:3100 {\n    flush_interval -1\n    transport http {\n      read_timeout 300s\n      write_timeout 300s\n    }\n  }\n}\nEOF\nsudo caddy reload --config /etc/caddy/Caddyfile\ndocker stats --no-stream molio"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "[entrypoint] WARNING: /vaults is NOT writable by uid=1000 gid=1000",
+      "cause": "The entrypoint's gosu molio writability probe (touch /vaults/.molio_perm_probe) failed. Linux bind mounts preserve host ownership, so a root-owned mode-755 directory cannot be written by the auto-detected runtime uid, and the daemon cannot create the default vault or install skills. The probe is intentionally non-fatal, so the container stays healthy while provisioning degrades quietly into later EACCES errors.",
+      "fix_commands": "sudo stat -c '%u:%g (mode %a)' /data/molio/vaults\nsudo chown -R 1000:1000 /data/molio/vaults\ncd /opt/molio && docker compose up -d --force-recreate molio\ndocker compose logs molio --tail=40 | grep -i -E 'entrypoint|writable|uid='\n# Or preserve a NAS owner by passing it explicitly (remove stale lines first):\nsed -i '/^PUID=/d; /^PGID=/d' /opt/molio/.env\nprintf 'PUID=%s\\nPGID=%s\\n' \"$(stat -c %u /data/molio/vaults)\" \"$(stat -c %g /data/molio/vaults)\" >> /opt/molio/.env\ncd /opt/molio && docker compose up -d --force-recreate molio"
+    },
+    {
+      "error_signature": "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons",
+      "cause": "docker-entrypoint.sh starts as root only to run groupmod/usermod -o, chown the two named volumes and log the chosen uid, then exec gosu molio node dist/src/index.js. A user: root or entrypoint: override in docker-compose.override.yml bypasses that handoff, so every spawned Claude Code CLI agent task fails immediately and /home/molio/.claude is read by the wrong uid.",
+      "fix_commands": "cd /opt/molio\ndocker compose exec molio id\ndocker compose config | grep -E 'user:|entrypoint:|command:'\ngrep -nE 'user:|entrypoint:' docker-compose.override.yml\nsed -i '/^[[:space:]]*user:/d; /^[[:space:]]*entrypoint:/d' docker-compose.override.yml\ndocker compose up -d --force-recreate molio\ndocker compose logs molio --tail=30 | grep -i -E 'entrypoint|uid='"
+    },
+    {
+      "error_signature": "Error: /app/node_modules/better-sqlite3/build/Release/better_sqlite3.node: invalid ELF header",
+      "cause": "better-sqlite3 is a native addon compiled in the builder stage with python3, make and g++, then copied into /app by pnpm --filter @molio/daemon deploy --prod --legacy /prod/daemon. Running an amd64 image under arm64 emulation, or restoring node_modules built on a different NAS, yields an addon for the wrong architecture; the related form is Error: Cannot find module 'better-sqlite3'.",
+      "fix_commands": "cd /opt/molio\ndocker compose exec molio node -p \"process.platform + '/' + process.arch\"\nuname -m\ndocker compose pull\ndocker compose up -d --force-recreate molio\n# If you built locally for the wrong platform, rebuild from this checkout:\ncat > docker-compose.build.yml <<'EOF'\nservices:\n  molio:\n    image: molio:local\n    build: .\nEOF\ndocker compose -f docker-compose.yml -f docker-compose.build.yml build --no-cache\ndocker compose -f docker-compose.yml -f docker-compose.build.yml up -d --force-recreate molio\ndocker compose -f docker-compose.yml -f docker-compose.build.yml exec molio node -e \"require('better-sqlite3'); console.log('native addon ok')\""
+    },
+    {
+      "error_signature": "npm ERR! network request to https://registry.npmjs.org failed, reason: ECONNRESET",
+      "cause": "The builder sets npm_config_registry and COREPACK_NPM_REGISTRY to https://registry.npmmirror.com and writes .npmrc with registry=https://registry.npmmirror.com, because pnpm@11.5.0 does not reliably honor the registry env var and the v9-style lockfile stores no tarball URL. Removing that .npmrc write or building outside the shipped image restores direct npmjs access, which stalls pnpm install --frozen-lockfile on CN networks.",
+      "fix_commands": "cd /opt/molio\ngrep -n 'registry.npmmirror.com' Dockerfile .npmrc\ngrep -nE 'COREPACK_NPM_REGISTRY|npm_config_registry' Dockerfile\ncat > docker-compose.build.yml <<'EOF'\nservices:\n  molio:\n    image: molio:local\n    build: .\nEOF\nCOREPACK_NPM_REGISTRY=https://registry.npmmirror.com docker compose -f docker-compose.yml -f docker-compose.build.yml build --no-cache"
+    },
+    {
+      "error_signature": "SqliteError: database is locked (code: SQLITE_BUSY)",
+      "cause": "The daemon's synchronous better-sqlite3 handle and overlapping Claude Code CLI agent sessions write through the same WAL file in /home/molio/.molio. There is no Redis-backed queue or bounded worker pool, so concurrent wiki link-graph rebuilds contend on the single SQLite writer lock and the loser throws immediately instead of waiting.",
+      "fix_commands": "cd /opt/molio\ndocker compose logs molio --tail=100 | grep -i -E 'SQLITE_BUSY|database is locked'\ndocker compose exec molio sh -c 'ls -la /home/molio/.molio && find /home/molio/.molio -name \"*.sqlite*\"'\n# Serialize to one agent session and checkpoint WAL with a clean restart:\ndocker compose stop molio\ndocker compose start molio\ndocker compose logs molio --tail=20"
+    },
+    {
+      "error_signature": "container molio is unhealthy: HEALTHCHECK node -e \"fetch('http://localhost:3100/api/health')\" exits 1",
+      "cause": "The image HEALTHCHECK polls http://localhost:3100/api/health every 30s with a 5s timeout, 10s start-period and 3 retries. Compose hardcodes environment: MOLIO_PORT=3100 for the daemon while only the published host side is interpolated from .env, so the check never follows a changed host port. A blocking million-word digest or index build can also starve the Node event loop past 5s and trigger a restart loop; a wrong MOLIO_STATIC_DIR instead gives 404s on web assets while health stays green.",
+      "fix_commands": "grep -nE 'MOLIO_PORT|MOLIO_STATIC_DIR' /opt/molio/.env /opt/molio/Dockerfile\ncd /opt/molio && docker compose config | grep -A4 ports\ngrep -n 'reverse_proxy' /etc/caddy/Caddyfile\nsed -i 's/^MOLIO_PORT=.*/MOLIO_PORT=3100/' /opt/molio/.env\ncd /opt/molio && docker compose up -d --force-recreate molio\ndocker inspect --format '{{.State.Health.Status}}' molio\ncurl -fsS http://127.0.0.1:3100/api/health"
+    },
+    {
+      "error_signature": "TS2307: Cannot find module '@molio/contracts' or its corresponding type declarations",
+      "cause": "A stale *.tsbuildinfo or dist copied into the Docker build context makes tsc believe the composite @molio/contracts package is already current, so it skips emitting dist and the deployed daemon cannot resolve the workspace contracts. .dockerignore excludes **/dist and **/*.tsbuildinfo to force a full in-container build.",
+      "fix_commands": "cd /opt/molio\nfind . -name '*.tsbuildinfo' -delete\ngrep -nE 'tsbuildinfo|\\*\\*/dist' .dockerignore\ncat > docker-compose.build.yml <<'EOF'\nservices:\n  molio:\n    image: molio:local\n    build: .\nEOF\ndocker compose -f docker-compose.yml -f docker-compose.build.yml build --no-cache\ndocker compose -f docker-compose.yml -f docker-compose.build.yml up -d --force-recreate molio\ndocker compose -f docker-compose.yml -f docker-compose.build.yml exec molio sh -c 'ls /app/web && ls /app/dist/src/index.js'"
+    },
+    {
+      "error_signature": "molio exited with code 137 (SIGKILL / OOMKilled)",
+      "cause": "On a 2 GB host the 4.0 GB budget (app_core 1.6, database_cache 0.7, vector_index 0.9, os_headroom 0.8) cannot be met. Two or three Claude Code CLI children at 150-350 MB of Node RSS each, plus chunked preprocessing and the digest pipeline for a million-word book, exceed available RAM. The kernel kills an agent child, leaving its task hung because there is no retry queue.",
+      "fix_commands": "free -m\ndmesg -T | grep -i -E 'oom|killed process' | tail -n 10\ndocker stats --no-stream molio\nsudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile\ncd /opt/molio && docker compose restart molio\ndocker inspect --format '{{.State.Health.Status}}' molio"
+    }
+  ],
+  "architecture_notes": "Topology. The upstream docker-compose.yml declares exactly one service, molio, backed by a two-stage node:24-slim image. Stage one compiles better-sqlite3 with python3/make/g++, writes .npmrc with registry=https://registry.npmmirror.com, runs pnpm install --frozen-lockfile --filter @molio/daemon... --filter @molio/web, builds contracts/daemon/web, then pnpm --filter @molio/daemon deploy --prod --legacy /prod/daemon. Stage two installs @anthropic-ai/claude-code globally, adds gosu, creates the unprivileged molio user, copies the web bundle to /app/web, sets ENV MOLIO_STATIC_DIR=/app/web MOLIO_PORT=3100 NODE_ENV=production, EXPOSE 3100, and HEALTHCHECKs fetch('http://localhost:3100/api/health') every 30s with a 5s timeout, 10s start-period and 3 retries. ENTRYPOINT is docker-entrypoint.sh; CMD is node dist/src/index.js, reached via exec gosu molio. No Postgres, Redis, Celery broker, object store or vector sidecar exists: detected_services reports sqlite and playwright, and playwright belongs to the desktop/e2e workspace that the Docker build filters out.\n\nMemory budget. The 4.0 GB baseline splits into app_core 1.6 GB (Node 24 daemon plus static HTTP server at 200-350 MB RSS, one Claude Code CLI child at 150-350 MB, and V8 heap slack for streamed JSON), database_cache 0.7 GB (better-sqlite3 page cache and WAL under /home/molio/.molio), vector_index 0.9 GB (in-process entity/concept link graph and chunked digest index over /vaults, not a Qdrant heap), and os_headroom 0.8 GB (kernel, page cache, Docker daemon). Ten concurrent agents therefore add about 2 GB, which is what per_10_users_ram_gb=2.0 prices; there is no bounded worker pool to backpressure them.\n\nFailure mode: privilege drift. Persistence uses three mounts: molio-data at /home/molio/.molio for SQLite and config, molio-claude at /home/molio/.claude for agent auth, and ${MOLIO_VAULT_PATH:-./vaults} at /vaults for the Markdown corpus. A Linux bind mount preserves host uid/gid, so a vault owned by a NAS uid 1026 or by root with mode 755 cannot be written by a runtime uid of 1000. The entrypoint resolves PUID/PGID (explicit env > stat owner of MOLIO_DEFAULT_VAULT_PATH or /vaults > 1000), runs groupmod -o -g and usermod -o -u, chowns only the two named volumes, then probes real writability as gosu molio with a .molio_perm_probe touch. That probe is deliberately non-fatal: the daemon still boots healthy while vault provisioning and skills installation fail later with EACCES. The two concrete mitigations are chowning the host directory or setting PUID/PGID in .env; never inject PUID=${PUID:-1000} into the compose environment block, because a non-empty PUID is treated as an explicit override and silently disables auto-detection on every non-1000 host. Conversely, setting user: root or overriding entrypoint: in docker-compose.override.yml makes Claude Code reject --dangerously-skip-permissions and every agent task fails immediately. The entrypoint also refuses uid 0 by falling back to 1000 and exits on non-numeric ids, so root-owned shares on Docker Desktop remain usable.\n\nFailure mode: event-loop starvation and SQLite contention. The README's million-word book pipeline uses chunked preprocessing with resumable digests. A synchronous index rebuild or a large parse can block the single Node event loop past the 5s HEALTHCHECK timeout, producing unhealthy-then-restart loops with restart: unless-stopped and no queue to resume the in-flight task. Meanwhile the synchronous better-sqlite3 handle and overlapping agent sessions share one WAL file; with no Redis-backed queue, concurrent link-graph rebuilds contend on the single writer lock and the loser throws SqliteError: database is locked (SQLITE_BUSY). Serializing to one agent session and restarting cleanly to checkpoint the WAL is the mitigation; docker stats plus dmesg -T | grep -i oom distinguish this from memory pressure. On a 2 GB host the kernel OOM killer takes an agent child (exit 137, hung task, no retry), since the 4.0 GB budget cannot be met.\n\nFailure mode: build-context and architecture drift. .dockerignore excludes **/node_modules, **/*.sqlite, **/*.sqlite-wal, **/*.sqlite-shm, **/dist and **/*.tsbuildinfo; a stale tsbuildinfo makes tsc believe the composite @molio/contracts package is up to date and skip emitting dist, yielding a wall of TS2307 errors. An addon compiled for amd64 loaded on arm64 produces invalid ELF header on better_sqlite3.node. Dropping the .npmrc write restores direct registry.npmjs.org access and ECONNRESET stalls on pnpm install --frozen-lockfile under pnpm@11.5.0. Heavy PDF layout analysis, OCR and Docling belong on the desktop app, not in the 4 GB container.\n\nFailure mode: exposure and streaming. The upstream compose publishes \"${MOLIO_PORT:-3100}:3100\" on all interfaces; publish as 127.0.0.1:3100 and terminate TLS in Caddy, otherwise an unauthenticated knowledge base is directly reachable. Caddy needs flush_interval -1 for streamed tokens plus read_timeout/write_timeout 300s, or long research sessions get 502s and buffered output.",
+  "faqs": [
+    {
+      "question": "Does the Molio Docker deployment need a GPU or a local LLM?",
+      "answer": "No. requires_gpu is false because the container never loads model weights; it shells out to the globally installed @anthropic-ai/claude-code CLI, which talks to an Anthropic-compatible endpoint. .env.example documents ANTHROPIC_API_KEY for Anthropic, ANTHROPIC_AUTH_TOKEN plus ANTHROPIC_BASE_URL for the Alibaba Bailian token plan or https://api.deepseek.com/anthropic, and ANTHROPIC_MODEL with ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_OPUS_MODEL and ANTHROPIC_DEFAULT_HAIKU_MODEL mappings. optional_local_llm is true because you can redirect ANTHROPIC_BASE_URL to a self-hosted gateway or an inexpensive OpenRouter open-weight model such as gpt-oss-20b or Mistral Nemo. Only then do the VRAM tiers apply: 6 GB for a 7B Q4, 10 GB for 14B Q4, 22 GB for 32B Q4 and 44 GB for 70B Q4. That model runtime should live in a separate container, never inside molio."
+    },
+    {
+      "question": "Why is there no PostgreSQL, Redis or Qdrant sidecar, and how does that change RAM sizing?",
+      "answer": "detected_services reports sqlite and playwright only; the compose file has a single service and no ports beyond 3100. The daemon embeds better-sqlite3 rather than connecting to Postgres, keeps agent state in /home/molio/.claude, and persists the entity/concept link graph as Markdown plus SQLite rows on /vaults, so there is no Redis queue, no object store and no dedicated vector index server. That is why the 4.0 GB baseline splits into app_core 1.6 GB, database_cache 0.7 GB, vector_index 0.9 GB (in-process link graph and digest chunks, not a Qdrant heap) and os_headroom 0.8 GB. Compared with a nine-container agent platform requiring 8 GB, Molio boots on 2 GB but scales cost per active agent session instead of per tenant, which per_10_users_ram_gb expresses as 2.0 GB of additional Node processes. That is also why the managed-cloud equivalent is roughly 32 USD/mo instead of 59-plus: about 6 USD for a small CPU VPS running the single Node 24 container, 20 USD for a Claude agent subscription, and 6 USD for hosted note sync, with no Postgres, Redis, MinIO or Qdrant instance to rent."
+    },
+    {
+      "question": "What is the safest backup and upgrade procedure for v0.4.12?",
+      "answer": "Stop the container first so the SQLite WAL is checkpointed, then archive both named volumes and the vault directory, and copy .env separately because it may contain ANTHROPIC_AUTH_TOKEN. A typical run is: docker compose stop molio; docker run --rm -v molio-data:/src -v /backup:/dst alpine tar czf /dst/molio-data.tgz -C /src .; repeat for molio-claude; sudo tar czf /backup/vaults.tgz -C /data/molio vaults. Before upgrading, record the running image digest with docker inspect --format '{{.Image}}' molio, then docker compose pull and docker compose up -d. Restoring onto tagged builds with a different architecture requires rebuilding better-sqlite3 for that platform."
+    },
+    {
+      "question": "How do I expose Molio over HTTPS without leaving port 3100 on the public interface?",
+      "answer": "Keep MOLIO_PORT=3100 inside the container and override only the published side of the ports mapping to 127.0.0.1, as shown in the compose template and deployment step 3. Terminate TLS in Caddy with reverse_proxy 127.0.0.1:3100 and flush_interval -1; agent answers are streamed, so the default response buffering would hold tokens until the task finishes. Raising read_timeout and write_timeout to 300s avoids Caddy closing long-running research sessions. The upstream compose publishes on all interfaces by default, which is inappropriate for a knowledge base with no built-in rate limiting or SSO."
+    },
+    {
+      "question": "What causes OOM kills on a 2 GB NAS and how do I prevent them?",
+      "answer": "2 GB is the idle boot floor, not a working tier. Each Claude Code CLI agent is a separate Node 24 process at 150-350 MB RSS, the wiki engine's link-graph rebuild is heap-heavy, and the million-word chunked digest pipeline has no queue backpressure beyond resumable progress. Playwright, Electron and Docling are filtered out of the Docker build but still consume memory if you run ingestion on the desktop app against the same small host. Stay at one concurrent agent session on 4 GB, move to 8 GB for parallel tasks, add swap as a guard, and use docker stats plus dmesg -T | grep -i oom to confirm whether exit 137 came from the kernel OOM killer rather than a daemon crash."
+    },
+    {
+      "question": "Is the cloud login required, and what data actually leaves the machine?",
+      "answer": "No. MOLIO_AUTH_URL defaults to the daemon's built-in https://auth.molio.cn and email-code login is entirely optional; you can override it to a self-hosted @molio/cloud service from apps/cloud. Local knowledge base functionality is unaffected by being logged out. Per the README, when you use a cloud model the assistant sends your question and the relevant excerpts to the model provider, and messaging or publishing platforms process whatever content you push to them. Your corpus itself stays as plain Markdown in the /vaults bind mount, so there is no migration lock-in; the privacy trade-off is per-query excerpts, not bulk file upload."
+    },
+    {
+      "question": "Can I point Molio at an existing Obsidian vault and mount additional document folders?",
+      "answer": "Yes. Set MOLIO_VAULT_PATH to the host Obsidian directory and it becomes /vaults inside the container; Obsidian vaults are opened in place with original files treated as read-only. On first boot the daemon auto-creates a default knowledge base pointing at /vaults; use MOLIO_DEFAULT_VAULT_PATH=/vaults/notes to target a subfolder instead. To add more folders, append extra bind mounts such as /data/documents:/vaults/documents and /data/notes:/vaults/notes to the volumes list, and always enter container-side paths in the web UI. When mounts have different owners, set PUID/PGID explicitly, since the entrypoint aligns the molio user to only one detected directory."
+    }
+  ]
+}
