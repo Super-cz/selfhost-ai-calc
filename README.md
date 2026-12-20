@@ -40,7 +40,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 - [crucible vs thesvg](https://super-cz.github.io/selfhost-ai-calc/comparisons/crucible-vs-thesvg/) — RAM, GPU & TCO Matrix
 - [memory-os vs qdrant](https://super-cz.github.io/selfhost-ai-calc/comparisons/memory-os-vs-qdrant/) — RAM, GPU & TCO Matrix
 
-## Latest Daily LLM API Benchmark Snapshot (`2026-12-19`)
+## Latest Daily LLM API Benchmark Snapshot (`2026-12-20`)
 
 | Model ID | Input / 1M Tokens | Output / 1M Tokens | Context Window |
 | :--- | ---: | ---: | ---: |
