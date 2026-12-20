@@ -7,7 +7,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 
 ---
 
-## Verified Self-Hosting Sizing Matrix (13 Tools)
+## Verified Self-Hosting Sizing Matrix (14 Tools)
 
 | Tool Calculator | Category | Min RAM | Base CPU | GPU Needed | Cheapest Matched Host | Interactive Tool |
 | :--- | :--- | ---: | ---: | :--- | :--- | :--- |
@@ -24,6 +24,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 | [`memory-os`](https://super-cz.github.io/selfhost-ai-calc/tools/memory-os/) | RAG & Vector DB | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/memory-os/) |
 | [`crucible`](https://super-cz.github.io/selfhost-ai-calc/tools/crucible/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/crucible/) |
 | [`shopkeeper-agent`](https://super-cz.github.io/selfhost-ai-calc/tools/shopkeeper-agent/) | RAG & Vector DB | 8.0 GB | 4 vCPU | Optional | $8.49/mo (Hetzner CX32) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/shopkeeper-agent/) |
+| [`molio`](https://super-cz.github.io/selfhost-ai-calc/tools/molio/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/molio/) |
 
 ## Head-to-Head Comparisons
 
@@ -36,9 +37,9 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 - [dify vs skillhub](https://super-cz.github.io/selfhost-ai-calc/comparisons/dify-vs-skillhub/) — RAM, GPU & TCO Matrix
 - [open-webui vs skillhub](https://super-cz.github.io/selfhost-ai-calc/comparisons/open-webui-vs-skillhub/) — RAM, GPU & TCO Matrix
 - [crawl4ai vs crucible](https://super-cz.github.io/selfhost-ai-calc/comparisons/crawl4ai-vs-crucible/) — RAM, GPU & TCO Matrix
+- [crawl4ai vs molio](https://super-cz.github.io/selfhost-ai-calc/comparisons/crawl4ai-vs-molio/) — RAM, GPU & TCO Matrix
 - [crawl4ai vs thesvg](https://super-cz.github.io/selfhost-ai-calc/comparisons/crawl4ai-vs-thesvg/) — RAM, GPU & TCO Matrix
-- [crucible vs thesvg](https://super-cz.github.io/selfhost-ai-calc/comparisons/crucible-vs-thesvg/) — RAM, GPU & TCO Matrix
-- [memory-os vs qdrant](https://super-cz.github.io/selfhost-ai-calc/comparisons/memory-os-vs-qdrant/) — RAM, GPU & TCO Matrix
+- [crucible vs molio](https://super-cz.github.io/selfhost-ai-calc/comparisons/crucible-vs-molio/) — RAM, GPU & TCO Matrix
 
 ## Latest Daily LLM API Benchmark Snapshot (`2026-12-20`)
 
