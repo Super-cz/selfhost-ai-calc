@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-20T05:32:23+00:00",
+  "updated_at": "2026-12-21T06:08:36+00:00",
   "probe_origin": "US Runner (GitHub Actions / Direct HTTPS)",
   "provider_probes": [
     {
@@ -8,7 +8,7 @@
       "region_hint": "US-Anycast (Cloudflare)",
       "http_status": 200,
       "reachable": true,
-      "us_probe_latency_ms": 47.6
+      "us_probe_latency_ms": 106.9
     },
     {
       "provider": "Groq",
@@ -16,7 +16,7 @@
       "region_hint": "US-West / Global Edge",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 143.1
+      "us_probe_latency_ms": 44.8
     },
     {
       "provider": "Together AI",
@@ -24,7 +24,7 @@
       "region_hint": "US-West",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 158.8
+      "us_probe_latency_ms": 70.6
     },
     {
       "provider": "Fireworks AI",
@@ -32,7 +32,7 @@
       "region_hint": "US-Multi",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 86.4
+      "us_probe_latency_ms": 8.8
     },
     {
       "provider": "Anthropic",
@@ -40,7 +40,7 @@
       "region_hint": "US-East / Edge",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 96.9
+      "us_probe_latency_ms": 111.6
     },
     {
       "provider": "OpenAI",
@@ -48,7 +48,7 @@
       "region_hint": "US-Multi",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 108.6
+      "us_probe_latency_ms": 102.2
     }
   ],
   "model_count": 30,
@@ -184,16 +184,6 @@
       "is_open_weight": true
     },
     {
-      "id": "qwen/qwen3.5-9b",
-      "name": "Qwen: Qwen3.5-9B",
-      "provider": "qwen",
-      "context_length": 262144,
-      "input_per_1m_usd": 0.06,
-      "output_per_1m_usd": 0.088,
-      "blended_per_1m_usd": 0.067,
-      "is_open_weight": true
-    },
-    {
       "id": "qwen/qwen4-35b-a3b:batch",
       "name": "Qwen: Qwen4 35B A3B (batch)",
       "provider": "qwen",
@@ -211,6 +201,16 @@
       "input_per_1m_usd": 0.037,
       "output_per_1m_usd": 0.17,
       "blended_per_1m_usd": 0.0703,
+      "is_open_weight": true
+    },
+    {
+      "id": "deepseek/deepseek-v4-flash-0731:batch",
+      "name": "DeepSeek: DeepSeek V4 Flash 0731 (batch)",
+      "provider": "deepseek",
+      "context_length": 1048576,
+      "input_per_1m_usd": 0.048,
+      "output_per_1m_usd": 0.144,
+      "blended_per_1m_usd": 0.072,
       "is_open_weight": true
     },
     {
