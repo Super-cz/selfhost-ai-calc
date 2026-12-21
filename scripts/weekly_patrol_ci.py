@@ -73,6 +73,7 @@ def check_workbuddy_catalog(pipeline_cfg: dict[str, Any]) -> dict[str, Any]:
         "token_status": "unchecked",
         "live_model_count": 0,
         "new_models": [],
+        "live_models": [],
     }
     wb_tok = os.environ.get("CODEBUDDY_AUTH_TOKEN", "").strip()
     if not wb_tok:
@@ -99,17 +100,27 @@ def check_workbuddy_catalog(pipeline_cfg: dict[str, Any]) -> dict[str, Any]:
         if isinstance(models, list):
             res["live_model_count"] = len(models)
             new_list = []
+            catalog_list = []
             for m in models:
                 if not isinstance(m, dict) or not m.get("id"):
                     continue
                 mid = str(m["id"])
+                reasoning = m.get("reasoning") if isinstance(m.get("reasoning"), dict) else {}
+                item = {
+                    "id": mid,
+                    "name": m.get("name"),
+                    "credits": m.get("credits"),
+                    "maxInputTokens": m.get("maxInputTokens"),
+                    "maxOutputTokens": m.get("maxOutputTokens"),
+                    "supportsToolCall": bool(m.get("supportsToolCall")),
+                    "supportsReasoning": bool(m.get("supportsReasoning")),
+                    "supportedEfforts": reasoning.get("supportedEfforts"),
+                    "descriptionZh": m.get("descriptionZh"),
+                }
+                catalog_list.append(item)
                 if known_ids and mid not in known_ids:
-                    new_list.append({
-                        "id": mid,
-                        "name": m.get("name"),
-                        "credits": m.get("credits"),
-                        "maxInputTokens": m.get("maxInputTokens"),
-                    })
+                    new_list.append(item)
+            res["live_models"] = catalog_list
             res["new_models"] = new_list
     except urllib.error.HTTPError as err:
         res["token_status"] = f"http_{err.code}"
@@ -241,12 +252,22 @@ def send_weekly_email(report: dict[str, Any], skip_email: bool) -> None:
 
     wb = report["workbuddy_models"]
     wb_summary = f"主模型 {wb['primary']} / 兜底 {wb['fallback']}（思考={wb['effort']}, 上下文={wb['context_window']}, Token={wb['token_status']}）"
+    custom_subject = os.environ.get("CUSTOM_SUBJECT", "").strip()
+    custom_note = os.environ.get("CUSTOM_NOTE", "").strip()
     alert_text = "\n".join(report["alerts"]) if report["alerts"] else "✅ 本周全链路运行正常（站点 200、Actions 健康、内容持续更新）。"
     tag = "⚠️ 提醒" if report["alerts"] else "✅ 正常"
-    subject = f"【SelfHostCalc 周日巡检 · {tag}】共 {report['total_guides']} 篇工具页 | Stars {report['stars']} | 近7天提交 {report['recent_7d_guide_commits']}"
+    subject = custom_subject or f"【SelfHostCalc 周日巡检 · {tag}】共 {report['total_guides']} 篇工具页 | Stars {report['stars']} | 近7天提交 {report['recent_7d_guide_commits']}"
+
+    note_plain = f"\nAntigravity 代码级自愈说明：\n{custom_note}\n" if custom_note else ""
+    note_html = (
+        f'<div style="margin:12px 0;padding:12px 14px;border:1px solid #99f6e4;background:#f0fdfa;border-radius:8px;">'
+        f'<strong>Antigravity 代码级自愈说明：</strong><br>{custom_note.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace(chr(10), "<br>")}</div>'
+        if custom_note
+        else ""
+    )
 
     text_body = f"""SelfHostCalc 每周日自动巡检周报（{report['checked_at_utc']}）
-
+{note_plain}
 巡检结论：
 {alert_text}
 
@@ -265,6 +286,7 @@ def send_weekly_email(report: dict[str, Any], skip_email: bool) -> None:
     html_body = f"""<html><body style="font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;line-height:1.65;color:#111827;max-width:700px;margin:0 auto;padding:20px;">
 <h2 style="margin-top:0;color:#0f766e;">SelfHostCalc 每周日自动巡检周报</h2>
 <p style="color:#6b7280;font-size:13px;">巡检时间（UTC）：{report['checked_at_utc']}</p>
+{note_html}
 <ul>{alerts_html}</ul>
 <table style="border-collapse:collapse;width:100%;margin-top:12px;">
   <tr><td style="padding:8px;border:1px solid #e5e7eb;"><strong>官网 / 定价页状态</strong></td><td style="padding:8px;border:1px solid #e5e7eb;"><a href="{SITE_URL}">首页</a> (HTTP {report['home_http_code']}) · <a href="{LLM_PRICING_URL}">LLM比价页</a> (HTTP {report['llm_pricing_http_code']})</td></tr>

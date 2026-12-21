@@ -10,6 +10,16 @@ on:
         required: false
         default: false
         type: boolean
+      custom_subject:
+        description: 'Optional custom email subject override (for self-healing reports)'
+        required: false
+        default: ''
+        type: string
+      custom_note:
+        description: 'Optional extra note appended to the email body'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -38,6 +48,8 @@ jobs:
           SMTP_USER: ${{ secrets.SMTP_USER }}
           SMTP_PASS: ${{ secrets.SMTP_PASS }}
           SMTP_TO: ${{ secrets.SMTP_TO }}
+          CUSTOM_SUBJECT: ${{ inputs.custom_subject }}
+          CUSTOM_NOTE: ${{ inputs.custom_note }}
         run: |
           if [ "${{ inputs.skip_email }}" = "true" ]; then
             python3 scripts/weekly_patrol_ci.py --skip-email
