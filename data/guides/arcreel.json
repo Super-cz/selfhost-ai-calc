@@ -1,0 +1,185 @@
+{
+  "slug": "arcreel",
+  "title": "ArcReel Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "ArcReel/ArcReel",
+  "repo_url": "https://github.com/ArcReel/ArcReel",
+  "category": "AI Agents",
+  "updated_at": "2026-12-21",
+  "verified_version": "v0.40.0",
+  "stars_snapshot": 7718,
+  "license": "AGPL-3.0",
+  "summary": "ArcReel is an AGPL-3.0 AI-agent video workspace that turns novels, screenplays, and product assets into consistent characters, scenes, storyboards, generated clips, and editable Jianying drafts. Version 0.40.0 combines a Python 3.14 FastAPI/Uvicorn backend, prebuilt frontend, SQLite persistence by default, optional PostgreSQL, and provider-based generation, so the control plane requires no GPU.",
+  "verdict_150w": "ArcReel v0.40.0 is worth self-hosting for a small team that needs private scripts, reusable character assets, project history, and direct control of provider credentials. Use 4 GB RAM, 2 vCPUs, and 50 GB of fast local storage as the single-container production floor; treat 2 GB only as a brief, single-user evaluation. It is a FastAPI/Uvicorn workspace with a prebuilt frontend and SQLite by default, not a bundled video-model or GPU inference service. Choose a managed editor for occasional projects, turnkey rendering, support, or bundled stock assets. The decisive trade-off is operational ownership: ArcReel keeps orchestration and media on your host, while external providers still control generation cost, latency, availability, and rate limits. You must back up the entire project volume, limit concurrent media and agent jobs, monitor disk growth, and handle failed provider requests. A separate local LLM is optional and needs its own VRAM budget; it does not remove video-provider dependencies.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 1.5,
+    "base_vcpu": 2,
+    "base_disk_gb": 50,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 2.1,
+      "database_cache": 0.3,
+      "vector_index": 0.0,
+      "os_headroom": 1.6
+    },
+    "saas_cloud_equivalent_usd_mo": 29.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  arcreel:\n    build:\n      context: .\n      dockerfile: Dockerfile\n    restart: unless-stopped\n    environment:\n      AUTH_ENABLED: ${AUTH_ENABLED:-true}\n      AUTH_USERNAME: ${AUTH_USERNAME:-admin}\n      AUTH_PASSWORD: ${AUTH_PASSWORD:?Set AUTH_PASSWORD in .env}\n      AUTH_TOKEN_SECRET: ${AUTH_TOKEN_SECRET:?Set AUTH_TOKEN_SECRET in .env}\n      ARCREEL_DATA_DIR: /app/projects\n      DATABASE_URL: sqlite+aiosqlite:///./projects/arcreel.db\n      CORS_ORIGINS: ${CORS_ORIGINS:-https://arcreel.example.com}\n      TZ: ${TZ:-UTC}\n    ports:\n      - '127.0.0.1:1241:1241'\n    volumes:\n      - arcreel_data:/app/projects\n    healthcheck:\n      test: ['CMD', 'curl', '-f', 'http://localhost:1241/health']\n      interval: 30s\n      timeout: 5s\n      retries: 3\n      start_period: 30s\n    stop_grace_period: 15s\n\nvolumes:\n  arcreel_data:",
+    "default_port": 1241,
+    "container_service_name": "arcreel",
+    "env_vars": [
+      {
+        "name": "AUTH_USERNAME",
+        "default": "admin",
+        "description": "Login username for ArcReel's enabled-by-default authentication layer.",
+        "required": true
+      },
+      {
+        "name": "AUTH_PASSWORD",
+        "default": "",
+        "description": "Login password. This hardened template requires an explicit random value; generate one with openssl rand -hex 24.",
+        "required": true
+      },
+      {
+        "name": "AUTH_TOKEN_SECRET",
+        "default": "",
+        "description": "JWT signing secret persisted outside the container image so sessions survive recreation; generate it with openssl rand -hex 32.",
+        "required": true
+      },
+      {
+        "name": "AUTH_ENABLED",
+        "default": "true",
+        "description": "Authentication kill switch. Keep it true on every reachable deployment; false bypasses login and token checks and is safe only inside a separate trusted network boundary.",
+        "required": false
+      },
+      {
+        "name": "ARCREEL_DATA_DIR",
+        "default": "/app/projects",
+        "description": "Repository-documented data root for projects, generated assets, runtime state, and SQLite data.",
+        "required": true
+      },
+      {
+        "name": "DATABASE_URL",
+        "default": "sqlite+aiosqlite:///./projects/arcreel.db",
+        "description": "Default SQLAlchemy async SQLite URL. The documented postgresql+asyncpg scheme can target an external PostgreSQL service.",
+        "required": true
+      },
+      {
+        "name": "CORS_ORIGINS",
+        "default": "https://arcreel.example.com",
+        "description": "Comma-separated browser origin allowlist; use the exact HTTPS scheme and public hostname, without a path.",
+        "required": false
+      },
+      {
+        "name": "TZ",
+        "default": "UTC",
+        "description": "IANA timezone injected into the container; UTC simplifies cross-host log correlation.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "arcreel.example.com {\n  encode zstd gzip\n  reverse_proxy 127.0.0.1:1241\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Clone the verified release on a Docker host",
+      "description": "Use a Linux host with Docker Engine and the Compose v2 plugin already working. The Debian/Ubuntu package command installs the remaining command-line prerequisites; checking out the tag prevents an untested main-branch upgrade.",
+      "commands": "sudo apt-get update\nsudo apt-get install -y git curl openssl ca-certificates\ngit clone --branch v0.40.0 --depth 1 https://github.com/ArcReel/ArcReel.git\ncd ArcReel\ndocker version\ndocker compose version"
+    },
+    {
+      "step_title": "2. Save the hardened Compose file and generate secrets",
+      "description": "Write the supplied compose_yaml block to compose.yaml in the repository root, alongside the real Dockerfile. Create a private .env, then change arcreel.example.com to your public DNS name. Explicit secrets avoid relying on first-boot password write-back inside a container deployment.",
+      "commands": "test -s compose.yaml\numask 077\ncat > .env <<EOF\nAUTH_ENABLED=true\nAUTH_USERNAME=admin\nAUTH_PASSWORD=$(openssl rand -hex 24)\nAUTH_TOKEN_SECRET=$(openssl rand -hex 32)\nCORS_ORIGINS=https://arcreel.example.com\nTZ=UTC\nEOF\nchmod 600 .env"
+    },
+    {
+      "step_title": "3. Build and start the single-service stack",
+      "description": "Build from the checked-out Dockerfile. The multi-stage build compiles the frontend, installs locked Python dependencies, and downloads the Pi CLI release, so the first build needs outbound HTTPS access to package registries and GitHub.",
+      "commands": "docker compose build --pull\ndocker compose up -d\ndocker compose ps\ndocker compose logs --tail=100 arcreel"
+    },
+    {
+      "step_title": "4. Verify health, memory headroom, and the admin credential",
+      "description": "The Dockerfile exposes and probes port 1241 at /health. Confirm both an HTTP response and Docker's health status before sending traffic through a proxy. Retrieve the generated password only from the protected local .env file.",
+      "commands": "curl -fsS http://127.0.0.1:1241/health\ndocker inspect --format '{{json .State.Health}}' \"$(docker compose ps -q arcreel)\"\ndocker stats --no-stream\ngrep '^AUTH_PASSWORD=' .env"
+    },
+    {
+      "step_title": "5. Publish only through HTTPS",
+      "description": "Point the chosen DNS record at the host, allow inbound TCP 80 and 443 for Caddy certificate issuance, and leave TCP 1241 closed externally. Save the supplied reverse_proxy_caddyfile as Caddyfile in the clone root with the same hostname used in CORS_ORIGINS, then install and validate it.",
+      "commands": "sudo install -m 0644 Caddyfile /etc/caddy/Caddyfile\nsudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy\ncurl -fsSI https://arcreel.example.com/health"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "arcreel-1 exited with code 137",
+      "cause": "Concurrent agent subprocesses, document extraction, or FFmpeg allocations exceeded available host or container memory. Swap can delay the kill while making remote generation calls time out.",
+      "fix_commands": "docker inspect --format '{{.State.OOMKilled}} {{.State.ExitCode}}' \"$(docker compose ps -q arcreel)\"\nfree -h\nsudo dmesg -T | grep -iE 'oom|killed process' | tail -n 20\n# Pause concurrent generation, upgrade to at least 4 GB RAM, then restart:\ndocker compose restart arcreel"
+    },
+    {
+      "error_signature": "sqlalchemy.exc.OperationalError: (sqlite3.OperationalError) database is locked",
+      "cause": "Multiple application replicas, overlapping write-heavy jobs, or a slow/network-backed volume are contending for the single-writer SQLite database. The default deployment should run exactly one ArcReel container on a local filesystem.",
+      "fix_commands": "# Stop writers and capture a consistent recovery copy before changing anything:\ndocker compose stop arcreel\ncid=\"$(docker compose ps -aq arcreel)\"\nrecovery=\"./arcreel-recovery-$(date +%Y%m%dT%H%M%S)\"\nmkdir -p \"$recovery\"\ndocker cp \"$cid:/app/projects/.\" \"$recovery/\"\ntest -s \"$recovery/arcreel.db\"\ndocker compose start arcreel\ndocker compose logs --tail=100 arcreel\n# Keep exactly one replica and serialize jobs; use external PostgreSQL before horizontal scaling."
+    },
+    {
+      "error_signature": "PermissionError: [Errno 13] Permission denied: '/app/projects'",
+      "cause": "A replacement bind mount is not writable by the image's arcreel UID/GID 1000, or an external data root has restrictive ownership. The supplied named volume inherits the image directory's ownership and avoids this common bind-mount failure.",
+      "fix_commands": "docker compose logs --tail=100 arcreel\n# If you intentionally replaced the named volume with ./projects:\nsudo chown -R 1000:1000 ./projects\ndocker compose restart arcreel\ndocker compose exec arcreel ls -ld /app/projects"
+    },
+    {
+      "error_signature": "curl: (7) Failed to connect to 127.0.0.1 port 1241",
+      "cause": "Uvicorn crashed during startup, a migration is still running, or the host-side port mapping was changed. LISTEN_HOST and LISTEN_PORT do not rebind this Docker CMD; Uvicorn receives its listener from command-line arguments.",
+      "fix_commands": "docker compose ps\ndocker compose logs --tail=150 arcreel\nsudo ss -ltnp | grep 1241\n# After correcting the startup error or host-port conflict:\ndocker compose up -d --force-recreate arcreel\ncurl -fsS http://127.0.0.1:1241/health"
+    },
+    {
+      "error_signature": "502 Bad Gateway from Caddy",
+      "cause": "Caddy is targeting a different host port, the backend is unhealthy, or the proxy was reloaded with a stale configuration. The supplied Caddyfile must target 127.0.0.1:1241, not container port 3000 or a Docker hostname.",
+      "fix_commands": "curl -v http://127.0.0.1:1241/health\nsudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy\nsudo journalctl -u caddy -n 80 --no-pager"
+    },
+    {
+      "error_signature": "Access to fetch has been blocked by CORS policy",
+      "cause": "CORS_ORIGINS does not exactly match the browser's scheme and hostname, or it includes a path. Unset or wildcard origins are permissive without credentialed CORS; an explicit HTTPS allowlist is safer for a credentialed deployment.",
+      "fix_commands": "# Set the exact public origin in .env, without a trailing slash or path:\nsed -i 's|^CORS_ORIGINS=.*|CORS_ORIGINS=https://arcreel.example.com|' .env\ndocker compose up -d --force-recreate arcreel\ndocker compose logs --tail=80 arcreel"
+    },
+    {
+      "error_signature": "Unsupported TARGETARCH during docker compose build",
+      "cause": "The Dockerfile's Pi CLI download case supports only amd64 and arm64. Other CPU architectures need emulation or a supported build host; selecting amd64 does not make every media workload efficient under emulation.",
+      "fix_commands": "uname -m\n# On an emulated build host with binfmt support:\ndocker compose build --build-arg TARGETARCH=amd64\n# Prefer a native amd64 or arm64 builder for production images."
+    }
+  ],
+  "architecture_notes": "ArcReel v0.40.0 is not a multi-container inference platform. The production image builds the frontend with Node 26, then runs Python 3.14, FastAPI, SQLAlchemy, Alembic, and one Uvicorn process under the Docker entrypoint. Browser assets are prebuilt, so there is no production Node SSR footprint. SQLite and aiosqlite are the default persistence path; asyncpg enables an external PostgreSQL database, but this template deliberately does not add PostgreSQL, Redis, MinIO, or a vector database that the supplied stack does not require.\n\nThe 4 GB baseline is concurrency headroom, not an idle-RSS measurement or an upstream guarantee. The planning allocation sums exactly: 2.1 GB for FastAPI, agent SDK/CLI subprocesses, document parsers, and imageio-ffmpeg; 0.3 GB for SQLite page cache and temporary query buffers; 0 GB for a vector index; and 1.6 GB for the kernel, Docker, page cache, and sudden allocations, totaling 4.0 GB. Large PDF/DOCX imports, simultaneous storyboard jobs, and media transcoding are the main spike sources. Two vCPUs are the floor for one small active workspace, not a parallel-render guarantee: parsing, media work, API requests, and agent subprocesses compete for the same host. CPU saturation can stall health responses before steady-state RAM becomes tight, while provider latency and rate limits dominate end-to-end generation time. Ten additional simultaneously active creators warrant roughly 1.5 GB more, not merely ten browser sessions.\n\nThere is no evidence of a separate Celery/Redis worker tier. Do not scale replicas against the same SQLite file: concurrent writers can lock the database, and each replica can create independent local runtime state. Use one container, limit simultaneous generation jobs, and move to PostgreSQL before considering multi-replica execution; shared asset storage and job coordination still need an explicit design.\n\nMount /app/projects as a durable local volume. It contains projects, generated assets, the default SQLite database, and runtime state, including an auto-generated token secret when no explicit secret is supplied. Videos make capacity growth nonlinear: 50 GB is a starting floor rather than a measured upstream requirement, so size from retained project count and media duration and alert on both free bytes and inodes. Stop the container for a file-level consistency backup and copy .env separately. Changing AUTH_TOKEN_SECRET invalidates existing login tokens, so preserve and rotate it deliberately. OOM remediation is to reduce concurrency or increase RAM; adding swap only masks stalls and can turn provider timeouts into a system-wide failure.\n\nExternal generation is a separate failure domain. HTTP 401/403 responses indicate credential or permission failures, HTTP 429 indicates quota or rate limiting, and connect/read timeouts indicate provider or network trouble; all can occur while /health returns 200. Restarting Uvicorn repairs none of them. Retry only according to the selected provider's idempotency semantics, because blind retries can duplicate billable generation. A green container health check proves local HTTP responsiveness, not provider access, free capacity, or media integrity.\n\nDisk exhaustion can produce SQLite disk I/O errors and partial media writes. Never delete the database or its journal to reclaim space: stop writers, preserve logs and a consistent copy, archive or remove disposable assets, and check database integrity before resuming. CPU-bound imports or transcodes can also cause proxy timeouts while the single Uvicorn process remains alive. The image configures a 10-second Uvicorn graceful-shutdown timeout and this template allows Docker 15 seconds; expect local work to be interrupted during termination and verify remote generation status before resubmitting it.",
+  "faqs": [
+    {
+      "question": "Does ArcReel need a GPU, and what do the VRAM tiers mean?",
+      "answer": "No. The supplied Dockerfile starts Uvicorn and contains no CUDA runtime or inference server; text, image, and video generation are configured through providers and agent tooling. The VRAM tiers apply only if you separately attach a quantized local LLM: roughly 6 GB for 7B Q4, 10 GB for 14B Q4, 22 GB for 32B Q4, and 44 GB for 70B Q4, before large-context KV-cache overhead. They are not ArcReel video-rendering requirements, and a local LLM does not replace an external video model unless the selected workflow supports one."
+    },
+    {
+      "question": "Can ArcReel run on a 2 GB VPS?",
+      "answer": "An idle, single-user demonstration may fit, but 2 GB is not a safe production floor. FastAPI is not the sole consumer: agent CLI or SDK subprocesses, PDF/DOCX parsers, image handling, FFmpeg, SQLite cache, Docker, and the kernel all compete for memory. Start at 4 GB and run one generation job at a time. Use 8 GB or more for several active creators or frequent media processing. Swap is useful for emergency allocation spikes, but it cannot provide reliable throughput on a memory-constrained VPS."
+    },
+    {
+      "question": "When should I replace SQLite with PostgreSQL?",
+      "answer": "Stay on the documented sqlite+aiosqlite URL for one container and a small workspace. Move to an external PostgreSQL instance using the documented postgresql+asyncpg scheme when concurrent writers, multi-user duty, managed database backups, or future horizontal scaling become requirements. Back up before Alembic migrations and use a least-privilege database account. PostgreSQL alone does not solve shared video storage or distributed job coordination, and multiple ArcReel replicas should never write to one SQLite file on NFS or another network filesystem."
+    },
+    {
+      "question": "What must be backed up before an upgrade?",
+      "answer": "Back up the complete arcreel_data volume mounted at /app/projects, not only arcreel.db: generated images, videos, project metadata, agent runtime state, and the runtime token-secret file all matter. Keep .env separately in a secret-safe location because this template supplies AUTH_TOKEN_SECRET explicitly. Stop the container before a file-level export so SQLite and media writes are quiescent, then verify the archive on another host. After checkout of a new release tag, rebuild, run migrations through normal startup, and check /health before deleting the prior image or backup."
+    },
+    {
+      "question": "Why does this template publish port 1241 only on loopback?",
+      "answer": "The upstream README warns that its default Compose configuration publishes 1241 on every host interface. Binding 127.0.0.1:1241:1241 prevents direct unencrypted network access while preserving local health checks and Caddy access. Keep AUTH_ENABLED=true as in the hardened template, set strong authentication secrets, and expose only Caddy on TCP 80 and 443. Disabling authentication is appropriate only behind an independent trusted network boundary; it is not a substitute for HTTPS or a firewall on a public VPS."
+    },
+    {
+      "question": "Is the $29 monthly cloud equivalent an official ArcReel subscription price?",
+      "answer": "No. The supplied repository evidence contains no hosted ArcReel subscription tier. The $29 figure is a planning benchmark for a managed 4 GB, 2 vCPU VM with roughly 50 GB of storage, not a vendor quote, and excludes additional backups, bandwidth, and generation APIs. Provider usage can dominate infrastructure cost. For scale, the supplied OpenRouter snapshot lists Mistral Nemo at $0.029 per million input tokens and $0.030 per million output tokens, so 20 million input plus 5 million output tokens costs $0.73 before surcharges. Price image and video generation separately with the selected provider."
+    },
+    {
+      "question": "Is a rebuild of the same ArcReel tag reproducible?",
+      "answer": "Not bit-for-bit. The source checkout and uv.lock pin the application and Python dependency set, but the Dockerfile also downloads the Pi CLI from a latest-release URL and refreshes operating-system packages. Two builds of v0.40.0 can therefore contain different CLI or OS artifacts. For controlled production rollouts, retain the built image and record its digest, test it against a copy of the project volume, and promote that same image rather than rebuilding independently on every host. Keep the previous image and a consistent backup for rollback."
+    }
+  ]
+}
