@@ -1,0 +1,201 @@
+{
+  "slug": "loom",
+  "title": "ClickHouse Loom Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "ClickHouse/loom",
+  "repo_url": "https://github.com/ClickHouse/loom",
+  "category": "MCP Servers",
+  "updated_at": "2026-12-21",
+  "verified_version": "v1.4.2",
+  "stars_snapshot": 341,
+  "license": "Apache-2.0",
+  "summary": "ClickHouse Loom v1.4.2 is a self-hosted context plane that gives coding agents persistent, symbol-linked memory, code intelligence, document search, decisions, and run history through MCP and HTTP. Its production stack combines a Python 3.12 FastAPI/Uvicorn control plane, local embedding and reranking models, code indexers, an isolated document extractor, and ClickHouse with embedded Keeper rather than a separate PostgreSQL, Redis, or vector-database tier.",
+  "verdict_150w": "Self-host Loom v1.4.2 for a small engineering team that needs shared, symbol-linked agent memory and can operate ClickHouse, repository indexing, backups, and authentication. Start at 8 GB RAM, 4 vCPUs, and 60 GB NVMe; this is a conservative planning floor, not an upstream benchmark. A 4 GB VPS is unsuitable for production because two Uvicorn workers, ONNX inference, compiler indexers, and ClickHouse merges can overlap. Budget 16 GB before running large repository refreshes concurrently. Solo users should prefer Loom Lite; teams unable to protect LOOM_JWT_SECRET, restore both volumes, and monitor disk should avoid a shared server, while managed ClickHouse can remove only the database burden. The central trade-off is a simple MCP endpoint backed by real ingestion operations: initial indexing and code.refresh, not idle HTTP traffic, determine peak RAM, CPU, disk I/O, and recovery time.",
+  "hardware_profile": {
+    "base_ram_gb": 8.0,
+    "per_10_users_ram_gb": 1.5,
+    "base_vcpu": 4,
+    "base_disk_gb": 60,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 2.8,
+      "database_cache": 2.0,
+      "vector_index": 1.4,
+      "os_headroom": 1.8
+    },
+    "saas_cloud_equivalent_usd_mo": 50.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  clickhouse:\n    profiles: [bundled]\n    image: ${LOOM_CLICKHOUSE_IMAGE:-clickhouse/clickhouse-server:latest}\n    restart: unless-stopped\n    environment:\n      CLICKHOUSE_DB: loom\n      CLICKHOUSE_USER: loom\n      CLICKHOUSE_PASSWORD: '${LOOM_CH_PASSWORD:?set LOOM_CH_PASSWORD in .env}'\n      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: '1'\n    ulimits:\n      nofile:\n        soft: 262144\n        hard: 262144\n    volumes:\n      - loom-ch-data:/var/lib/clickhouse\n      - ./deploy/lemmagen3:/var/lib/clickhouse/lemmagen3:ro\n      - ./deploy/clickhouse-config/lemmatizers.xml:/etc/clickhouse-server/config.d/lemmatizers.xml:ro\n      - ./deploy/clickhouse-config/nlp_user_settings.xml:/etc/clickhouse-server/users.d/nlp_user_settings.xml:ro\n      - ./deploy/clickhouse-config/keeper.xml:/etc/clickhouse-server/config.d/keeper.xml:ro\n      - ./deploy/clickhouse-config/access_control.xml:/etc/clickhouse-server/config.d/access_control.xml:ro\n      - ./deploy/clickhouse-config/system_logs.xml:/etc/clickhouse-server/config.d/system_logs.xml:ro\n      - type: bind\n        source: ./deploy/clickhouse-config/named_collections.xml\n        target: /etc/clickhouse-server/config.d/named_collections.xml\n        read_only: true\n        bind:\n          create_host_path: false\n    healthcheck:\n      test: ['CMD', 'clickhouse', 'client', '--log_queries', '0', '--query', 'SELECT 1']\n      interval: 5s\n      timeout: 3s\n      retries: 30\n\n  loom:\n    image: '${LOOM_IMAGE_REPOSITORY:-ghcr.io/clickhouse/loom}:${LOOM_VERSION:-v1.4.2}'\n    restart: unless-stopped\n    stop_grace_period: 75s\n    tmpfs:\n      - /run/loom:uid=999,gid=999,mode=0700\n    env_file:\n      - .env\n    environment:\n      LOOM_CH_HOST: '${LOOM_CH_HOST:-clickhouse}'\n      LOOM_CH_PORT: '${LOOM_CH_PORT:-8123}'\n      LOOM_CH_USER: '${LOOM_CH_USER:-loom}'\n      LOOM_CH_PASSWORD: '${LOOM_CH_PASSWORD:?set LOOM_CH_PASSWORD in .env}'\n      LOOM_CH_READER_USER: '${LOOM_CH_READER_USER-loom_reader}'\n      LOOM_DOCUMENT_EXTRACTOR_TOKEN: '${LOOM_DOCUMENT_EXTRACTOR_TOKEN:?set LOOM_DOCUMENT_EXTRACTOR_TOKEN in .env}'\n      LOOM_DOCUMENT_EXTRACTOR_URL: http://extractor:8790\n      LOOM_DEPLOYMENT: '1'\n      LOOM_INSTANCE_LABEL: deploy:standalone\n      LOOM_BIND_HOST: '${LOOM_BIND_HOST:-127.0.0.1}'\n      LOOM_WEB_WORKERS: '${LOOM_WEB_WORKERS:-2}'\n      LOOM_ASSISTANT_ENABLED: '${LOOM_ASSISTANT_ENABLED:-false}'\n    ports:\n      - '${LOOM_BIND_HOST:-127.0.0.1}:${LOOM_PORT:-7777}:7777'\n    depends_on:\n      clickhouse:\n        condition: service_healthy\n        required: false\n    extra_hosts:\n      - host.docker.internal:host-gateway\n    ulimits:\n      nofile:\n        soft: 65536\n        hard: 65536\n    volumes:\n      - loom-code-repos:/app/var/code_repos\n    networks: [default, extractor]\n    healthcheck:\n      test: ['CMD', 'python', '-c', 'import urllib.request,sys; sys.exit(0 if urllib.request.urlopen(''http://127.0.0.1:7777/v1/health/ready'',timeout=3).status==200 else 1)']\n      interval: 10s\n      timeout: 5s\n      retries: 12\n      start_period: 900s\n\n  extractor:\n    image: '${LOOM_EXTRACTOR_IMAGE_REPOSITORY:-ghcr.io/clickhouse/loom-extractor}:${LOOM_VERSION:-v1.4.2}'\n    restart: unless-stopped\n    environment:\n      LOOM_EXTRACTOR_TOKEN: '${LOOM_DOCUMENT_EXTRACTOR_TOKEN:?set LOOM_DOCUMENT_EXTRACTOR_TOKEN in .env}'\n    networks: [extractor]\n\nvolumes:\n  loom-ch-data:\n  loom-code-repos:\n\nnetworks:\n  extractor:\n    internal: true",
+    "default_port": 7777,
+    "container_service_name": "loom",
+    "env_vars": [
+      {
+        "name": "COMPOSE_PROFILES",
+        "default": "bundled",
+        "description": "Starts the bundled ClickHouse service. Set it empty for an external ClickHouse and configure LOOM_CH_HOST, LOOM_CH_PORT, LOOM_CH_USER, LOOM_CH_PASSWORD, and TLS explicitly.",
+        "required": true
+      },
+      {
+        "name": "LOOM_VERSION",
+        "default": "v1.4.2",
+        "description": "Release tag applied to both the ghcr.io/clickhouse/loom and loom-extractor images.",
+        "required": true
+      },
+      {
+        "name": "LOOM_CH_PASSWORD",
+        "default": "",
+        "description": "Password shared by the bundled ClickHouse loom user and the control plane; generate a unique hex secret.",
+        "required": true
+      },
+      {
+        "name": "LOOM_JWT_SECRET",
+        "default": "",
+        "description": "Root secret that signs tokens and seals stored credentials and signing keys; preserve it for restore or migration.",
+        "required": true
+      },
+      {
+        "name": "LOOM_DOCUMENT_EXTRACTOR_TOKEN",
+        "default": "",
+        "description": "Shared bearer token between Loom and the isolated document extractor; both services must receive the same value.",
+        "required": true
+      },
+      {
+        "name": "LOOM_BIND_HOST",
+        "default": "127.0.0.1",
+        "description": "Host-side publish address; keep loopback and expose the service only through an authenticated TLS reverse proxy.",
+        "required": true
+      },
+      {
+        "name": "LOOM_PORT",
+        "default": "7777",
+        "description": "Host-side HTTP port forwarded to container port 7777 and targeted by Caddy.",
+        "required": true
+      },
+      {
+        "name": "LOOM_AUTH_REQUIRED",
+        "default": "true",
+        "description": "Requires authentication for a shared deployment instead of the repository's single-user development default.",
+        "required": true
+      },
+      {
+        "name": "LOOM_IDENTITY_PROVIDER",
+        "default": "trust-network",
+        "description": "Identity mode used for browser self-signup; the first claim of a namespace becomes its administrator.",
+        "required": true
+      },
+      {
+        "name": "LOOM_SELF_SIGNUP",
+        "default": "open",
+        "description": "Allows initial team onboarding in trust-network mode; change to off after creating the intended accounts.",
+        "required": true
+      },
+      {
+        "name": "LOOM_PUBLIC_BASE_URL",
+        "default": "https://loom.example.com",
+        "description": "Canonical HTTPS URL embedded in client setup instructions, claim links, and OAuth metadata.",
+        "required": true
+      },
+      {
+        "name": "LOOM_TRUSTED_PROXIES",
+        "default": "127.0.0.1,172.16.0.0/12",
+        "description": "Comma-separated proxy addresses or CIDRs whose forwarded headers Loom honors; narrow the Docker range to the actual gateway when possible.",
+        "required": true
+      },
+      {
+        "name": "LOOM_WEB_WORKERS",
+        "default": "2",
+        "description": "Number of Uvicorn web processes; reduce to one on memory-constrained hosts before adding workers.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "loom.example.com {\n  encode zstd gzip\n  reverse_proxy 127.0.0.1:7777\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Clone v1.4.2 and generate production secrets",
+      "description": "Run from a Linux host with Docker Engine, the Compose plugin, Python 3, Make, and Git installed. Edit the reserved documentation domain in LOOM_PUBLIC_BASE_URL to the HTTPS DNS name pointing at this host; the script replaces stock development values without printing the generated secrets.",
+      "commands": "git clone --branch v1.4.2 --depth 1 https://github.com/ClickHouse/loom.git\ncd loom\ncp .env.example .env\npython3 - <<'PY'\nfrom pathlib import Path\nimport secrets\n\nvalues = {\n    'COMPOSE_PROFILES': 'bundled',\n    'LOOM_VERSION': 'v1.4.2',\n    'LOOM_BIND_HOST': '127.0.0.1',\n    'LOOM_PORT': '7777',\n    'LOOM_CH_PASSWORD': secrets.token_hex(24),\n    'LOOM_JWT_SECRET': secrets.token_urlsafe(32),\n    'LOOM_DOCUMENT_EXTRACTOR_TOKEN': secrets.token_hex(32),\n    'LOOM_AUTH_REQUIRED': 'true',\n    'LOOM_IDENTITY_PROVIDER': 'trust-network',\n    'LOOM_SELF_SIGNUP': 'open',\n    'LOOM_PUBLIC_BASE_URL': 'https://loom.example.com',\n    'LOOM_TRUSTED_PROXIES': '127.0.0.1,172.16.0.0/12',\n    'LOOM_WEB_WORKERS': '2',\n    'LOOM_ASSISTANT_ENABLED': 'false',\n}\npath = Path('.env')\nlines = path.read_text().splitlines()\noutput = []\nseen = set()\nfor line in lines:\n    key = line.split('=', 1)[0] if line and not line.startswith('#') and '=' in line else ''\n    if key in values:\n        output.append(f'{key}={values[key]}')\n        seen.add(key)\n    else:\n        output.append(line)\nfor key, value in values.items():\n    if key not in seen:\n        output.append(f'{key}={value}')\npath.write_text('\\n'.join(output) + '\\n')\nPY\nchmod 600 .env"
+    },
+    {
+      "step_title": "2. Prepare generated ClickHouse configuration and start the stack",
+      "description": "The upstream Compose file bind-mounts the git-ignored named_collections.xml file; Make bootstrap prepares generated local configuration without Docker creating a root-owned directory at that path. Compose then starts bundled ClickHouse, the pinned Loom control plane, and the token-protected extractor on its isolated internal network.",
+      "commands": "make bootstrap\ndocker compose config -q\ndocker compose pull\ndocker compose up -d\ndocker compose ps"
+    },
+    {
+      "step_title": "3. Wait for readiness and close initial self-signup",
+      "description": "Readiness can remain pending while Loom waits for a migration lease, and the upstream healthcheck permits a 900-second startup period. After the endpoint returns successfully, create the intended first administrator and team accounts in the dashboard, then disable further self-signup and recreate only the control plane.",
+      "commands": "curl --retry 90 --retry-delay 10 --retry-connrefused --retry-all-errors -fsS http://127.0.0.1:7777/v1/health/ready\ndocker compose ps\ndocker stats --no-stream\n# Complete the intended account onboarding in the dashboard first.\nsed -i 's/^LOOM_SELF_SIGNUP=.*/LOOM_SELF_SIGNUP=off/' .env\ndocker compose up -d --force-recreate loom"
+    },
+    {
+      "step_title": "4. Terminate TLS with Caddy and verify the public route",
+      "description": "Install Caddy on the host, point the chosen DNS record at it, and replace loom.example.com below with that hostname. Loopback publication prevents direct network access around Caddy, while the public base URL ensures generated client configuration uses HTTPS.",
+      "commands": "sudo tee /etc/caddy/Caddyfile >/dev/null <<'EOF'\nloom.example.com {\n    encode zstd gzip\n    reverse_proxy 127.0.0.1:7777\n}\nEOF\nsudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy\ncurl -fsSI https://loom.example.com/v1/health/ready"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "extractor exits at startup: LOOM_EXTRACTOR_TOKEN is missing or empty",
+      "cause": "The extractor deliberately refuses to run without a bearer token, or an old .env left LOOM_DOCUMENT_EXTRACTOR_TOKEN empty. Loom and the extractor must receive identical values; rotating only one side causes document extraction authentication failures.",
+      "fix_commands": "token=$(python3 -c 'import secrets; print(secrets.token_hex(32))')\nif grep -q '^LOOM_DOCUMENT_EXTRACTOR_TOKEN=' .env; then sed -i \"s|^LOOM_DOCUMENT_EXTRACTOR_TOKEN=.*|LOOM_DOCUMENT_EXTRACTOR_TOKEN=$token|\" .env; else echo \"LOOM_DOCUMENT_EXTRACTOR_TOKEN=$token\" >> .env; fi\ndocker compose up -d --force-recreate loom extractor\ndocker compose logs --tail=80 extractor loom"
+    },
+    {
+      "error_signature": "Code: 516. DB::Exception: loom: Authentication failed",
+      "cause": "LOOM_CH_PASSWORD no longer matches the loom user stored in the existing ClickHouse volume. Changing the container environment does not rewrite credentials in an already initialized database, so both ends must be updated explicitly.",
+      "fix_commands": "set -a\n. ./.env\nset +a\ndocker compose exec clickhouse clickhouse client --user default --query \"ALTER USER loom IDENTIFIED WITH sha256_password BY '${LOOM_CH_PASSWORD}'\"\ndocker compose restart loom\ndocker compose exec clickhouse clickhouse client --log_queries 0 --query 'SELECT 1'"
+    },
+    {
+      "error_signature": "loom exited with code 137 or docker inspect reports OOMKilled=true",
+      "cause": "Repository parsing, compiler-tier indexing, local embedding, and ClickHouse merges overlapped until the kernel killed a process. Restart policies only restart the workload; they do not create headroom, and a tight container memory limit can move the failure from the host to Loom.",
+      "fix_commands": "free -h\ndocker inspect -f '{{.Name}} OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}}' loom clickhouse extractor\nsed -i 's/^LOOM_WEB_WORKERS=.*/LOOM_WEB_WORKERS=1/' .env\ndocker compose up -d --force-recreate loom\n# Run large repository refreshes one at a time; upgrade to 16 GB for parallel ingestion."
+    },
+    {
+      "error_signature": "failed to mount named_collections.xml: no such file or directory",
+      "cause": "The upstream Compose file expects deploy/clickhouse-config/named_collections.xml, but that generated file is git-ignored. Docker must not auto-create it as a directory, and the Compose bind declaration intentionally disables host-path creation.",
+      "fix_commands": "cd /path/to/loom\nmake bootstrap\ntest -f deploy/clickhouse-config/named_collections.xml\ndocker compose up -d clickhouse loom\ndocker compose logs --tail=80 clickhouse"
+    },
+    {
+      "error_signature": "bind for 127.0.0.1:7777 failed: port is already allocated",
+      "cause": "Another host process or Compose project already owns TCP 7777. Moving Loom to 7778 is sufficient only if the Caddy upstream is changed to the same port; no container-internal port change is needed.",
+      "fix_commands": "ss -ltnp | grep ':7777'\nsed -i 's/^LOOM_PORT=.*/LOOM_PORT=7778/' .env\ndocker compose up -d loom\ncurl -fsS http://127.0.0.1:7778/v1/health/ready\n# Change reverse_proxy 127.0.0.1:7777 to 127.0.0.1:7778, then reload Caddy."
+    },
+    {
+      "error_signature": "HTTP 503 from /v1/health/ready during a fresh boot or upgrade",
+      "cause": "ClickHouse is unhealthy, schema initialization is incomplete, or Loom is waiting on another process's migration lease. The official readiness healthcheck allows up to 900 seconds, so an immediate forced restart can interrupt rather than repair initialization.",
+      "fix_commands": "docker compose ps\ndocker compose logs --tail=200 clickhouse loom\ndocker compose exec clickhouse clickhouse client --log_queries 0 --query 'SELECT 1'\ncurl --retry 90 --retry-delay 10 --retry-all-errors -fsS http://127.0.0.1:7777/v1/health/ready"
+    }
+  ],
+  "architecture_notes": "Loom v1.4.2 is not a single lightweight MCP process. The supplied stack combines two default Uvicorn workers in a Python 3.12 image, the FastAPI control plane, tree-sitter code workers, compiler-tier Go and TypeScript indexers, ONNX Runtime with FastEmbed bge-small plus a Jina tiny reranker, a separate document extractor, and ClickHouse with embedded Keeper. On an 8 GB host, budget 2.8 GB for application processes and models, 2.0 GB for ClickHouse and its cache, 1.4 GB for the hot vector/index working set, and 1.8 GB for the kernel, filesystem cache, and transient spikes. These are conservative planning allocations, not upstream benchmarks or enforced container limits; the vector allocation remains inside ClickHouse rather than implying Qdrant or pgvector. Four vCPUs reduce contention between HTTP, indexing, inference, and merges. Sixty gigabytes of NVMe is an initial capacity envelope for two persistent volumes, database merges, logs, and repository checkouts, not a safe quota for every codebase; measure actual growth and retain free space.\n\nThe main memory spike is initial repository ingestion or code.refresh after substantial changes. Checkout preparation, tree-sitter parsing, compiler indexers, embedding batches, and reranking can overlap with HTTP requests. Additional Uvicorn workers duplicate interpreter and model buffers instead of providing free capacity. Keep the supplied default of two on a healthy 8 GB node, reduce to one when headroom disappears, and serialize large repository refreshes; use 16 GB for concurrent ingestion. The extractor runs one extraction at a time, which bounds parser concurrency, but a large document still consumes memory. Its internal network and lack of database credentials limit compromise impact, not RSS.\n\nClickHouse merges, KeeperMap operations, lexical lemmatization, query logging, and vector search compete for CPU and page cache. NVMe matters because merge stalls surface as MCP and dashboard latency. Persistent state lives in loom-ch-data and loom-code-repos: memories, document metadata, decisions, run history, indexes, and vectors belong to the database side, while mirrors and checkouts occupy the code volume. /run/loom is tmpfs and deliberately disposable. Document originals can instead use S3 when that object-store option is configured.\n\nAn exit code 137 during indexing is an OOM signal, not a request to add restart retries. Also monitor code-volume growth, ClickHouse system logs, merge backlogs, and database free space; a disk-full database can fail readiness even when RAM looks adequate. Back up both named volumes, the root JWT secret, and deployment configuration together.\n\nFailure modes are concrete. If named_collections.xml is absent, ClickHouse fails before readiness; run make bootstrap instead of creating a directory. On an existing loom-ch-data volume, changing only LOOM_CH_PASSWORD leaves the stored loom credential unchanged, causing authentication failures; update the database user deliberately. During upgrades, a migration lease can make /v1/health/ready return 503 during the 900-second healthcheck start period, and forced restarts can interrupt initialization. Changing LOOM_PORT without changing Caddy produces public 502 responses while the container remains healthy on its new host port. A mismatched extractor token can leave core MCP ready while document extraction fails authentication.\n\nCapacity failures differ by volume. Filling loom-code-repos blocks checkout preparation and refreshes; filling loom-ch-data can stop inserts and merges and then readiness. Alert on both volumes and preserve space for merge temporary files and query logs; never delete database files as cleanup. Losing LOOM_JWT_SECRET makes credentials and signing keys sealed under it unusable even with a healthy database, and replacing it without the documented resealing procedure can cause the same outage. Leaving self-signup open after onboarding allows an unintended first claimant to become a namespace administrator, so set LOOM_SELF_SIGNUP=off and recreate Loom.",
+  "faqs": [
+    {
+      "question": "Does Loom require a GPU, Qdrant, PostgreSQL, or Redis?",
+      "answer": "No. The released image includes CPU-capable FastEmbed, ONNX Runtime, the bge-small embedding model, and a small local reranker. ClickHouse holds relational, code, search, and vector state, and the supplied Compose stack has no PostgreSQL, Redis, Qdrant, or pgvector service. The GPU tiers are relevant only if you separately attach a local generative LLM; their VRAM is additive to Loom's 8 GB system-RAM baseline and is not required for MCP memory or indexing."
+    },
+    {
+      "question": "What must be included in a restorable Loom backup?",
+      "answer": "Back up the loom-ch-data volume, the loom-code-repos volume, .env, and especially LOOM_JWT_SECRET as one recovery set. The root secret seals stored credentials and signing keys, so a database copy without it is not a complete migration. Quiesce writes or use a ClickHouse-consistent snapshot before copying files, record the v1.4.2 image tag, and test restoration on a separate Compose project so its volumes and ports cannot collide with production. Repository mirrors may be rebuildable, but memories, decisions, credentials, and run history are not."
+    },
+    {
+      "question": "How should I scale workers and RAM as usage grows?",
+      "answer": "Treat 1.5 GB per ten active users as a coarse HTTP-working-set allowance, not a license to run unlimited indexing. Repository size, language indexers, embedding batches, and concurrent refreshes usually dominate memory before seat count does. Move to 16 GB before running several large ingests concurrently, keep LOOM_WEB_WORKERS at two initially, and lower it to one if model duplication causes pressure. There is no Redis queue to scale independently in the supplied stack; measure docker stats, ClickHouse merges, disk latency, and readiness before adding processes."
+    },
+    {
+      "question": "Can Loom use ClickHouse Cloud instead of the bundled container?",
+      "answer": "Yes. Disable the bundled Compose profile, set LOOM_CH_HOST to the managed endpoint, use LOOM_CH_PORT=8443 with LOOM_CH_SECURE=true, and provide the managed username and password through LOOM_CH_USER and LOOM_CH_PASSWORD. The repository also supports a separate LOOM_CH_READER_USER for caller-shaped reads. Run the official loom ch-setup procedure once to create the required users, profiles, quotas, and access settings. Removing the bundled database reduces local memory and backup work, but adds network latency, TLS configuration, egress considerations, and a managed database bill."
+    },
+    {
+      "question": "How should I interpret the monthly cloud-equivalent and token costs?",
+      "answer": "The 50 USD monthly value is a planning comparator for a small managed team deployment, not a published Loom Cloud quote, and it excludes variable model usage. Using the supplied 2026-12-20 OpenRouter snapshot, 100 million input plus 20 million output tokens costs 3.50 USD on Mistral Nemo at 0.029 and 0.03 USD per million respectively; the same volume costs 5.60 USD on gpt-oss-20b at 0.03 and 0.13. Loom's built-in local embedding path does not incur those LLM token charges. Actual assistant expense depends on the provider you enable, context size, caching, retries, and output volume."
+    },
+    {
+      "question": "Why keep Loom on loopback when Caddy exposes it publicly?",
+      "answer": "Loopback publication prevents clients on the LAN or public interface from bypassing TLS and proxy controls by connecting directly to port 7777. It does not disable authentication, so retain LOOM_AUTH_REQUIRED=true for shared access and configure the correct public base URL and trusted proxy range. Use trust-network self-signup only for controlled initial onboarding, then set LOOM_SELF_SIGNUP=off. A non-loopback deployment activates additional startup safeguards in Loom; overriding those safeguards to simplify setup would remove protection rather than fix the underlying exposure."
+    }
+  ]
+}
