@@ -42,7 +42,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 - [crawl4ai vs molio](https://super-cz.github.io/selfhost-ai-calc/comparisons/crawl4ai-vs-molio/) — RAM, GPU & TCO Matrix
 - [crawl4ai vs thesvg](https://super-cz.github.io/selfhost-ai-calc/comparisons/crawl4ai-vs-thesvg/) — RAM, GPU & TCO Matrix
 
-## Latest Daily LLM API Benchmark Snapshot (`2026-12-20`)
+## Latest Daily LLM API Benchmark Snapshot (`2026-12-21`)
 
 | Model ID | Input / 1M Tokens | Output / 1M Tokens | Context Window |
 | :--- | ---: | ---: | ---: |
