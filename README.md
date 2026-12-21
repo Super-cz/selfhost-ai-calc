@@ -7,7 +7,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 
 ---
 
-## Verified Self-Hosting Sizing Matrix (15 Tools)
+## Verified Self-Hosting Sizing Matrix (16 Tools)
 
 | Tool Calculator | Category | Min RAM | Base CPU | GPU Needed | Cheapest Matched Host | Interactive Tool |
 | :--- | :--- | ---: | ---: | :--- | :--- | :--- |
@@ -19,6 +19,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 | [`crawl4ai`](https://super-cz.github.io/selfhost-ai-calc/tools/crawl4ai/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/crawl4ai/) |
 | [`litellm`](https://super-cz.github.io/selfhost-ai-calc/tools/litellm/) | AI Gateway | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/litellm/) |
 | [`qdrant`](https://super-cz.github.io/selfhost-ai-calc/tools/qdrant/) | RAG & Vector DB | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/qdrant/) |
+| [`arcreel`](https://super-cz.github.io/selfhost-ai-calc/tools/arcreel/) | AI Agents | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/arcreel/) |
 | [`skillhub`](https://super-cz.github.io/selfhost-ai-calc/tools/skillhub/) | AI Agents | 8.0 GB | 4 vCPU | Optional | $8.49/mo (Hetzner CX32) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/skillhub/) |
 | [`thesvg`](https://super-cz.github.io/selfhost-ai-calc/tools/thesvg/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/thesvg/) |
 | [`memory-os`](https://super-cz.github.io/selfhost-ai-calc/tools/memory-os/) | RAG & Vector DB | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/memory-os/) |
@@ -35,12 +36,12 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 - [qdrant vs dify](https://super-cz.github.io/selfhost-ai-calc/comparisons/qdrant-vs-dify/) — RAM, GPU & TCO Matrix
 - [n8n vs crawl4ai](https://super-cz.github.io/selfhost-ai-calc/comparisons/n8n-vs-crawl4ai/) — RAM, GPU & TCO Matrix
 - [ollama vs vllm](https://super-cz.github.io/selfhost-ai-calc/comparisons/ollama-vs-vllm/) — RAM, GPU & TCO Matrix
+- [arcreel vs dify](https://super-cz.github.io/selfhost-ai-calc/comparisons/arcreel-vs-dify/) — RAM, GPU & TCO Matrix
+- [arcreel vs open-webui](https://super-cz.github.io/selfhost-ai-calc/comparisons/arcreel-vs-open-webui/) — RAM, GPU & TCO Matrix
+- [arcreel vs skillhub](https://super-cz.github.io/selfhost-ai-calc/comparisons/arcreel-vs-skillhub/) — RAM, GPU & TCO Matrix
 - [dify vs skillhub](https://super-cz.github.io/selfhost-ai-calc/comparisons/dify-vs-skillhub/) — RAM, GPU & TCO Matrix
 - [open-webui vs skillhub](https://super-cz.github.io/selfhost-ai-calc/comparisons/open-webui-vs-skillhub/) — RAM, GPU & TCO Matrix
 - [crawl4ai vs crucible](https://super-cz.github.io/selfhost-ai-calc/comparisons/crawl4ai-vs-crucible/) — RAM, GPU & TCO Matrix
-- [crawl4ai vs loom](https://super-cz.github.io/selfhost-ai-calc/comparisons/crawl4ai-vs-loom/) — RAM, GPU & TCO Matrix
-- [crawl4ai vs molio](https://super-cz.github.io/selfhost-ai-calc/comparisons/crawl4ai-vs-molio/) — RAM, GPU & TCO Matrix
-- [crawl4ai vs thesvg](https://super-cz.github.io/selfhost-ai-calc/comparisons/crawl4ai-vs-thesvg/) — RAM, GPU & TCO Matrix
 
 ## Latest Daily LLM API Benchmark Snapshot (`2026-12-21`)
 
