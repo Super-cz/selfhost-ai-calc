@@ -1,0 +1,190 @@
+{
+  "slug": "aide",
+  "title": "Aide Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "skyelan1999/aide",
+  "repo_url": "https://github.com/skyelan1999/aide",
+  "category": "AI Agents",
+  "updated_at": "2026-12-21",
+  "verified_version": "v0.1.19.0-RC6",
+  "stars_snapshot": 609,
+  "license": "MIT",
+  "summary": "Aide is a Go-based AI engineering workbench for a trusted single user, combining an embedded TypeScript UI, Node.js plugin hosting, Python document tooling, local or SSH workspaces, and configurable Chat Completions or Responses providers. The supplied Compose stack runs one capability-dropped container with broad bind mounts, local TF-IDF retrieval, HTTPS on host port 8097, and no bundled PostgreSQL, Redis, MinIO, or dedicated vector database.",
+  "verdict_150w": "Self-host Aide if you are a single trusted engineer who values inspectable tool execution, local or SSH workspaces, and provider choice over managed convenience. Budget at least 4 GB RAM, 2 vCPUs, and 40 GB disk; choose 8 GB RAM for parallel workers, large Office/PDF jobs, or repeated source builds. Compose caps the container at 2 GB, while GOMEMLIMIT=768MiB only guides Go garbage collection, so a 2 GB VPS is not a safe production floor once Docker, the kernel, Node.js plugins, and Python converters are counted. Hosted models need no GPU; size local inference separately. Choose a managed coding platform when tenant isolation, SSO, or outsourced upgrades and incident response matter more than filesystem control. The main trade-off is control versus operational exposure: Aide runs trusted plugins and tools against writable mounts, while agents and document parsing share one OOM-prone cgroup. Keep host port 8097 on loopback, restrict AIDE_LOCAL_ROOT, back up bind-mounted state, and monitor actual container memory.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 1.0,
+    "base_vcpu": 2,
+    "base_disk_gb": 40,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 1.6,
+      "database_cache": 0.1,
+      "vector_index": 0.2,
+      "os_headroom": 2.1
+    },
+    "saas_cloud_equivalent_usd_mo": 0.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "name: aide\nservices:\n  aide:\n    image: ${AIDE_IMAGE:-aide:local}\n    pull_policy: never\n    init: true\n    user: \"${AIDE_RUN_UID:-1000}:${AIDE_RUN_GID:-1000}\"\n    build:\n      context: .\n      dockerfile: ${AIDE_DOCKERFILE:-Dockerfile}\n      network: ${AIDE_BUILD_NETWORK:-default}\n      args:\n        AIDE_DEPENDENCY_IMAGE: ${AIDE_DEPENDENCY_IMAGE:-aide:dependencies-v2}\n        AIDE_VERSION: ${AIDE_VERSION:-dev}\n        AIDE_COMMIT: ${AIDE_COMMIT:-unknown}\n        AIDE_RUN_TESTS: ${AIDE_RUN_TESTS:-0}\n        AIDE_SRC_SHA: ${AIDE_SRC_SHA:-unknown}\n        AIDE_BUILD_SOURCE: ${AIDE_BUILD_SOURCE:-auto}\n        AIDE_APT_SOURCE: ${AIDE_APT_SOURCE:-standard}\n        PIP_OFFLINE: ${PIP_OFFLINE:-0}\n        AIDE_CN_SOURCE_FALLBACK: ${AIDE_CN_SOURCE_FALLBACK:-1}\n    ports:\n      # Container port 8080 serves HTTPS with an automatically generated certificate.\n      - \"127.0.0.1:${AIDE_PORT:-8097}:8080\"\n      # Optional host helper, plugin phone, and consented LAN workbench relays.\n      - \"127.0.0.1::45840\"\n      - \"127.0.0.1::45841\"\n      - \"127.0.0.1::45842\"\n    environment:\n      AIDE_TERMINAL_BENCH: ${AIDE_TERMINAL_BENCH:-0}\n      AIDE_LAZY_SESSIONS: ${AIDE_LAZY_SESSIONS:-1}\n      GOMEMLIMIT: ${AIDE_GOMEMLIMIT:-768MiB}\n      AIDE_INSTALLATION_KIND: ${AIDE_INSTALLATION_KIND:-source}\n      AIDE_DATA_DISPLAY_PATH: ${AIDE_DATA_DISPLAY_PATH:-${PWD}/.aide-data/storage/data}\n      AIDE_LAN_ADDR: \":45842\"\n      AIDE_MESSAGE_LAN_BRIDGE: /data/messages/lan-bridge\n      AIDE_ASSISTANT_ENGINE: ${AIDE_ASSISTANT_ENGINE:-builtin}\n      AIDE_ASSISTANT_TIMEZONE: ${AIDE_ASSISTANT_TIMEZONE:-UTC}\n      AIDE_MIXSOUL_LOCAL_EMBEDDING: ${AIDE_MIXSOUL_LOCAL_EMBEDDING:-}\n      AI_BASE_URL: ${AI_BASE_URL:-https://api.deepseek.com}\n      AI_MODEL: ${AI_MODEL:-}\n      AI_API_KEY: ${AI_API_KEY:-}\n      AIDE_HOST_LOCAL: ${AIDE_LOCAL_ROOT:-$HOME}\n      AIDE_WEBSEARCH_URL: ${AIDE_WEBSEARCH_URL:-}\n      AIDE_BROWSER_BRIDGE_TOKEN: ${AIDE_BROWSER_BRIDGE_TOKEN:-}\n      AIDE_COMPUTER_BRIDGE_TOKEN: ${AIDE_COMPUTER_BRIDGE_TOKEN:-}\n      AIDE_COMPUTER_BRIDGE_URL: ${AIDE_COMPUTER_BRIDGE_URL:-http://host.docker.internal:17778}\n      AIDE_BRDPLAN_EDITOR_URL: ${AIDE_BRDPLAN_EDITOR_URL:-}\n      AIDE_BRDPLAN_EDITOR_TOKEN_FILE: ${AIDE_BRDPLAN_EDITOR_TOKEN_FILE:-}\n      AIDE_BRDPLAN_EDITOR_SESSION: ${AIDE_BRDPLAN_EDITOR_SESSION:-}\n      AIDE_BRDPLAN_EDITOR_WORKSPACE: ${AIDE_BRDPLAN_EDITOR_WORKSPACE:-}\n    volumes:\n      - type: bind\n        source: ${AIDE_WORKSPACE:-.}\n        target: /workspace\n      - type: bind\n        source: ${AIDE_CONTEXT:-../Harness}\n        target: /context\n        read_only: true\n      - type: bind\n        source: ${AIDE_LOCAL_ROOT:-$HOME}\n        target: /local\n      - type: bind\n        source: ./.aide-data/storage/data\n        target: /data\n        bind:\n          create_host_path: false\n      - type: bind\n        source: ./.aide-data/storage/home\n        target: /home/aide\n        bind:\n          create_host_path: false\n    extra_hosts:\n      - \"host.docker.internal:host-gateway\"\n    logging:\n      driver: json-file\n      options:\n        max-size: \"10m\"\n        max-file: \"3\"\n    restart: unless-stopped\n    cap_drop: [ALL]\n    security_opt: [no-new-privileges:true]\n    pids_limit: 256\n    mem_limit: ${AIDE_MEMORY_LIMIT:-2g}\n    memswap_limit: -1\n    cpus: 2\n",
+    "default_port": 8097,
+    "container_service_name": "aide",
+    "env_vars": [
+      {
+        "name": "AIDE_IMAGE",
+        "default": "aide:local",
+        "description": "Locally built or verified release image tag; pull_policy=never intentionally fails when it is absent.",
+        "required": true
+      },
+      {
+        "name": "AIDE_PORT",
+        "default": "8097",
+        "description": "Loopback host port forwarded to the container's HTTPS listener on 8080.",
+        "required": true
+      },
+      {
+        "name": "AIDE_WORKSPACE",
+        "default": ".",
+        "description": "Upstream host project directory mounted at /workspace; the hardened deployment steps override this to ./workspace.",
+        "required": true
+      },
+      {
+        "name": "AIDE_CONTEXT",
+        "default": "../Harness",
+        "description": "Upstream reference directory mounted read-only at /context; the hardened deployment steps override this to ./context.",
+        "required": true
+      },
+      {
+        "name": "AIDE_LOCAL_ROOT",
+        "default": "$HOME",
+        "description": "Upstream exposes the whole home directory read-write at /local; the hardened deployment steps deliberately override this to ./local.",
+        "required": true
+      },
+      {
+        "name": "AIDE_MEMORY_LIMIT",
+        "default": "2g",
+        "description": "Hard cgroup memory ceiling shared by Go, Node.js, Python, plugins, and converters.",
+        "required": true
+      },
+      {
+        "name": "AIDE_GOMEMLIMIT",
+        "default": "768MiB",
+        "description": "Go runtime soft heap target passed as GOMEMLIMIT; this is not a process RSS limit.",
+        "required": true
+      },
+      {
+        "name": "AI_BASE_URL",
+        "default": "https://api.deepseek.com",
+        "description": "Model provider endpoint; use a LAN inference service for offline operation.",
+        "required": false
+      },
+      {
+        "name": "AI_MODEL",
+        "default": "",
+        "description": "Provider model identifier; an empty value permits later configuration in browser Model Settings.",
+        "required": false
+      },
+      {
+        "name": "AI_API_KEY",
+        "default": "",
+        "description": "Provider credential; keep it out of version control and diagnostic reports.",
+        "required": false
+      },
+      {
+        "name": "AIDE_WEBSEARCH_URL",
+        "default": "",
+        "description": "SearXNG-compatible JSON search endpoint; empty disables outbound web search and retains local search.",
+        "required": false
+      },
+      {
+        "name": "AIDE_BASIC_AUTH_HASH",
+        "default": "",
+        "description": "Optional Caddy-process bcrypt hash, not an Aide container setting; generate it with caddy hash-password and set it in Caddy's service environment before validation.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "aide.example.com {\n  basic_auth {\n    operator {$AIDE_BASIC_AUTH_HASH}\n  }\n  reverse_proxy https://127.0.0.1:8097 {\n    transport http {\n      tls_insecure_skip_verify\n    }\n  }\n}\n"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Check out RC6 and create least-scope mount directories",
+      "description": "Use a Debian or Ubuntu Linux host with Git, Docker Engine, Compose, Buildx, and Node.js 24/npm for source builds. The pre-created directories matter because the two state mounts set create_host_path=false, while dedicated workspace, context, and local roots avoid the template's broad home-directory exposure.",
+      "commands": "git clone https://github.com/skyelan1999/aide.git\ncd aide\ngit checkout --detach v0.1.19.0-RC6\ncp .env.example .env\nmkdir -p workspace context local .aide-data/storage/data .aide-data/storage/home\nsed -i \\\n  -e 's|^AIDE_WORKSPACE=.*|AIDE_WORKSPACE=./workspace|' \\\n  -e 's|^AIDE_CONTEXT=.*|AIDE_CONTEXT=./context|' \\\n  -e 's|^AIDE_LOCAL_ROOT=.*|AIDE_LOCAL_ROOT=./local|' .env\nprintf '\\nAIDE_RUN_UID=%s\\nAIDE_RUN_GID=%s\\n' \"$(id -u)\" \"$(id -g)\" >> .env\nchmod 600 .env"
+    },
+    {
+      "step_title": "2. Check prerequisites, build explicitly, and start the single service",
+      "description": "The normal start path deliberately does not compile source, and pull_policy=never prevents an accidental registry pull. Build aide:local first, then start without rebuilding. The repository's supported alternative for a standard source installation is bash scripts/install.sh --source; do not run both installation paths concurrently.",
+      "commands": "bash scripts/install.sh --check\ndocker compose build aide\ndocker compose up -d --no-build aide"
+    },
+    {
+      "step_title": "3. Verify the HTTPS listener, process state, and memory headroom",
+      "description": "Aide serves HTTPS with an automatically generated certificate inside container port 8080; the separate plaintext redirect port 8081 is not published. Use curl -k for this local smoke test rather than inventing a health endpoint, then inspect logs and cgroup usage before opening a project.",
+      "commands": "bash scripts/aide.sh status\ndocker compose ps\ndocker compose logs --tail=100 aide\ncurl -k -sS -o /dev/null -w 'HTTPS status: %{http_code}\\n' https://127.0.0.1:8097/\ndocker stats --no-stream \"$(docker compose ps -q aide)\"\nfree -m"
+    },
+    {
+      "step_title": "4. Take a consistent backup before upgrades",
+      "description": "Stop the application so task state, plugin/runtime files, and project writes reach a consistent filesystem point. This archive includes .env and therefore may contain provider credentials; encrypt it and store it outside the host. Add any other authorized project roots to the same backup policy.",
+      "commands": "backup=\"../aide-backup-$(date +%Y%m%d-%H%M%S).tar.gz\"\ndocker compose stop aide\ntar -czf \"$backup\" .aide-data workspace local context .env\nchmod 600 \"$backup\"\ndocker compose start aide"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "Container exited with code 137 or State.OOMKilled=true",
+      "cause": "Go, Node.js plugins, Python parsers, converters, and parallel workers collectively exceeded AIDE_MEMORY_LIMIT or the host exhausted RAM. GOMEMLIMIT only influences Go garbage collection and cannot protect non-Go processes.",
+      "fix_commands": "cid=$(docker compose ps -aq aide)\ndocker inspect \"$cid\" --format 'OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}}'\nfree -m\n# Reduce parallel workers first. On an upgraded 8 GB host, set both budgets idempotently:\nsed -i \\\n  -e 's|^AIDE_MEMORY_LIMIT=.*|AIDE_MEMORY_LIMIT=3g|' \\\n  -e 's|^AIDE_GOMEMLIMIT=.*|AIDE_GOMEMLIMIT=1536MiB|' .env\ngrep -q '^AIDE_MEMORY_LIMIT=' .env || printf '\\nAIDE_MEMORY_LIMIT=3g\\n' >> .env\ngrep -q '^AIDE_GOMEMLIMIT=' .env || printf 'AIDE_GOMEMLIMIT=1536MiB\\n' >> .env\ndocker compose up -d --force-recreate aide"
+    },
+    {
+      "error_signature": "bind source path does not exist: .aide-data/storage/data",
+      "cause": "The state directories were not created before Compose ran, or a configured bind source is missing. create_host_path=false intentionally prevents Docker from silently creating these paths as root.",
+      "fix_commands": "mkdir -p workspace context local .aide-data/storage/data .aide-data/storage/home\nsudo chown -R \"$(id -u):$(id -g)\" .aide-data workspace local\ndocker compose up -d --force-recreate aide"
+    },
+    {
+      "error_signature": "Error response from daemon: No such image: aide:local (with pull_policy=never)",
+      "cause": "The operator tried to start a new source checkout without building it, or imported no verified release archive. Aide's normal start command does not compile, and the never policy turns a missing image into an immediate error.",
+      "fix_commands": "docker image inspect aide:local\ndocker compose build aide\ndocker compose up -d --no-build aide\n# Release-package users should instead follow that release's checksum and docker load instructions."
+    },
+    {
+      "error_signature": "curl: (60) SSL certificate problem: self-signed certificate",
+      "cause": "The main container endpoint automatically generates a certificate, so curl correctly rejects it without an established local trust chain. Using plain HTTP on port 8097 is also wrong; unpublished port 8081 is only the redirect listener.",
+      "fix_commands": "curl -k -v https://127.0.0.1:8097/\ndocker compose port aide 8080\n# For managed remote access, configure the supplied Caddy HTTPS transport and reload Caddy:\nsudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy"
+    },
+    {
+      "error_signature": "Upstream AI provider returns HTTP 401 Unauthorized or 403 Forbidden",
+      "cause": "The provider key is absent, expired, or invalid; the account lacks access; or AI_BASE_URL and credentials belong to different providers. A nonexistent AI_MODEL more commonly produces HTTP 400 or 404, not this authentication signature. Keys entered in browser Model Settings are independent of an empty environment value.",
+      "fix_commands": "docker compose exec aide sh -lc 'printf \"endpoint=%s model=%s key_length=%s\\n\" \"$AI_BASE_URL\" \"$AI_MODEL\" \"${#AI_API_KEY}\"'\ndocker compose logs --tail=100 aide\n# Correct .env or Model Settings without printing the secret, then apply environment changes:\ndocker compose up -d --force-recreate aide"
+    }
+  ],
+  "architecture_notes": "The repository's compose.yaml defines one service, not a conventional multi-container AI stack. The Go server hosts the embedded TypeScript UI and task/tool orchestration; Node.js 24 supports plugins, while Python 3.12 packages handle DOCX, XLSX, PPTX, PDF, CAD, and related conversions. No PostgreSQL, Redis, MinIO, queue daemon, or standalone vector store is declared. Retrieval uses original-text search, local TF-IDF ranking, file/conversation/code graphs, and optional external embeddings. The default 2 vCPU allocation matches the Compose CPUs setting.\n\nMemory has three distinct boundaries. GOMEMLIMIT=768MiB encourages Go garbage collection; it neither caps Go RSS nor constrains Node, Python, native converters, or model-response buffers. AIDE_MEMORY_LIMIT=2g is the cgroup ceiling for all of them. Parallel private workers, plugin startup, Office previews, encrypted PDF parsing, image attachments, and large repository scans therefore contend for the same 2 GB. A 4 GB host is the practical floor; 8 GB is safer for concurrent workers and repeated source builds. Local TF-IDF indexes are lighter than a dedicated vector database, but incremental refresh still creates CPU and allocation bursts. Large-Markdown bounded excerpts reduce prompt memory, not parser or filesystem work.\n\nPersistence is entirely bind-mounted: /workspace is the active project, /context is read-only reference material, /local exposes the selected host root, /data holds application data and LAN message state, and /home/aide retains the runtime home. Back up .aide-data/storage/data, .aide-data/storage/home, .env, and every writable project root together after stopping Aide. Docker logging is capped at three 10 MB files, so those logs are not an audit archive.\n\nOOM kills usually appear as exit code 137 with little application warning. Lower parallelism before raising limits; inspect OOMKilled rather than blaming the model. pids_limit=256, init, capability dropping, and no-new-privileges reduce process risk, but mounted files and trusted Node plugins remain outside an adversarial sandbox. Local LLM VRAM is additional and belongs to the inference server, not this container.\n\nThe sizing ledger sums exactly to 4.0 GB: 1.6 GB application core, 0.1 GB local-state/cache allowance, 0.2 GB TF-IDF/index headroom, and 2.1 GB OS/Docker headroom. In this planning model, the first three total 1.9 GB against the default 2 GB container ceiling, leaving only 0.1 GB of unallocated burst margin. These are conservative allocations, not measured upstream minimums. The required database_cache field represents that small local-state/cache allowance; it does not imply a PostgreSQL or Redis process. The 40 GB disk floor covers images, Buildx cache, documents, backups, and project state rather than claiming an upstream storage benchmark.\n\nFailure modes are concrete. A container restart interrupts in-flight shell commands and conversions even if previously saved task records survive; restart: unless-stopped is neither high availability nor a drain mechanism. If process storms reach pids_limit=256, new forks can fail with resource temporarily unavailable, so reduce private-worker and plugin concurrency and inspect the PIDS column in docker stats. The cpus: 2 quota also allows simultaneous Go builds, indexing, and document conversion to starve UI responsiveness without causing an OOM. Disk pressure from Buildx caches, old images, document temporaries, and project data instead surfaces as no space left on device; monitor docker system df plus filesystem capacity and inodes. Hosted-provider or LAN-inference outages can produce request timeouts while the local HTTPS UI remains healthy.\n\nBind mounts fail closed in two common cases: create_host_path=false rejects absent state directories, and a UID/GID mismatch produces permission denied on /data, /home/aide, or writable projects. Live archives can capture partially written state, which is why the backup step stops Aide. A host-port conflict produces address already in use; changing AIDE_PORT requires updating both the smoke-test URL and Caddy upstream. The automatically generated certificate causes curl error 60 unless -k is used for the loopback check. Caddy's tls_insecure_skip_verify applies only to that upstream and is no substitute for authentication. AIDE_BASIC_AUTH_HASH must be present in Caddy's own service environment; putting it only in Aide's .env does not configure a separately managed Caddy daemon.\n\nThere is no separate broker or worker service to drain work during an outage, and the supplied evidence does not support adding replicas for high availability or tenant isolation. Export diagnostics before crash loops rotate the three 10 MB log files and destroy the relevant evidence. Finally, cap_drop and no-new-privileges reduce privilege escalation opportunities but do not contain a malicious trusted plugin away from deliberately mounted files; least-scope mounts and credential hygiene remain primary controls.",
+  "faqs": [
+    {
+      "question": "Does Aide require a GPU, and how should local model VRAM be budgeted?",
+      "answer": "Aide itself does not require a GPU. Point AI_BASE_URL at a hosted provider or a reachable Chat Completions/Responses-compatible inference service; the Compose host-gateway mapping supports a service on the Docker host. If inference shares the machine, budget VRAM separately: roughly 6 GB for 7B Q4, 10 GB for 14B Q4, 22 GB for 32B Q4, and 44 GB for 70B Q4, plus KV-cache and runtime overhead. Long contexts can exceed those starting tiers. The Aide container's 2 GB RAM limit must not be reused as the inference server's memory budget."
+    },
+    {
+      "question": "Is Aide suitable for a multi-tenant team or direct public exposure?",
+      "answer": "No. The project explicitly targets a trusted single-user environment. Its per-10-users sizing value is only an infrastructure allowance for additional sequential sessions, not a claim of tenant isolation. Node plugins are trusted executable code, and cap_drop plus no-new-privileges cannot protect files deliberately exposed through /workspace or /local. Keep port 8097 on loopback, minimize AIDE_LOCAL_ROOT, and prefer an SSH tunnel. If remote access is unavoidable, use the Caddy basic-auth layer, strong unique credentials, HTTPS, and an IP allowlist; review every plugin as code execution."
+    },
+    {
+      "question": "Which directories must be backed up, and is a database dump sufficient?",
+      "answer": "A database dump is not sufficient because this Compose file starts no external database. Preserve .aide-data/storage/data, mounted at /data, and .aide-data/storage/home, mounted at /home/aide, together with .env and all writable project roots. /workspace and /local can contain independent source repositories, so their normal Git remotes do not replace a snapshot of uncommitted work. /context is read-only reference input and can be omitted only when its authoritative copy exists elsewhere. Stop Aide during archival, restrict archive permissions because .env may contain keys, and test extraction before an upgrade."
+    },
+    {
+      "question": "Why recommend 4 GB RAM when the Compose memory limit is only 2 GB?",
+      "answer": "The 2 GB value is a hard container ceiling, not total host consumption. Docker, the Linux kernel, page cache, source-build tooling, and temporary filesystem activity require separate headroom. Within the container, GOMEMLIMIT=768MiB is merely a Go garbage-collection target; Node.js plugins, Python document libraries, native converters, and concurrent private workers can push combined RSS beyond it. Use 4 GB for one careful operator with hosted inference, and 8 GB for frequent builds, larger documents, or parallel work. If OOMKilled=true, reduce concurrency before increasing either memory setting."
+    },
+    {
+      "question": "What is the managed-service cost comparison and why is the SaaS field zero?",
+      "answer": "No verified first-party hosted Aide subscription price is present in the repository inputs, so saas_cloud_equivalent_usd_mo is deliberately 0.0 rather than a fabricated comparison; it means no verified equivalent, not zero operating cost. Budget the VPS, storage, backups, administration time, and model tokens independently. The supplied OpenRouter snapshot dated 2026-12-21 lists Mistral Nemo at $0.029 per million input tokens and $0.030 per million output tokens, and gpt-oss-20b at $0.030 input and $0.130 output. Those API charges remain separate from self-hosting infrastructure."
+    },
+    {
+      "question": "How does an offline or air-gapped deployment change configuration?",
+      "answer": "Set AI_BASE_URL to a LAN-accessible inference endpoint and provide its model and credential through the supported settings. Leave AIDE_WEBSEARCH_URL empty: web search then degrades without an outbound request, while local search_text remains available. Leaving AIDE_MIXSOUL_LOCAL_EMBEDDING empty retains lexical retrieval. For an air-gapped source build, the repository calls for scripts/prebuild-wheels.sh followed by PIP_OFFLINE=1. Alternatively, verify and import the complete release image archive on the target. pull_policy=never is intentional: a missing local image fails immediately instead of triggering an unexpected internet pull."
+    }
+  ]
+}
