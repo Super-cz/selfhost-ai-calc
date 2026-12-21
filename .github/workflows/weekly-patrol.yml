@@ -2,7 +2,7 @@ name: Weekly Patrol & Email Digest
 
 on:
   schedule:
-    - cron: '0 1 * * 1'
+    - cron: '0 1 * * 0'
   workflow_dispatch:
     inputs:
       skip_email:
@@ -32,6 +32,7 @@ jobs:
       - name: Run weekly health patrol & send email digest
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CODEBUDDY_AUTH_TOKEN: ${{ secrets.CODEBUDDY_AUTH_TOKEN }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
           SMTP_USER: ${{ secrets.SMTP_USER }}

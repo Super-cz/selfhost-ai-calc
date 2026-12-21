@@ -15,9 +15,24 @@ on:
           - '2'
           - '3'
       model:
-        description: 'WorkBuddy / CodeBuddy model tier or ID (default: deep-model)'
+        description: 'Primary WorkBuddy model ID (default: kimi-k3.1-pro)'
         required: false
-        default: 'deep-model'
+        default: 'kimi-k3.1-pro'
+        type: string
+      fallback_model:
+        description: 'Fallback WorkBuddy model ID (default: glm-5.4)'
+        required: false
+        default: 'glm-5.4'
+        type: string
+      effort:
+        description: 'Reasoning effort level (default: max)'
+        required: false
+        default: 'max'
+        type: string
+      context_window:
+        description: 'Context window budget (default: 1m)'
+        required: false
+        default: '1m'
         type: string
 
 permissions:
@@ -30,7 +45,7 @@ concurrency:
 jobs:
   generate:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -56,7 +71,10 @@ jobs:
           CODEBUDDY_AUTH_TOKEN: ${{ secrets.CODEBUDDY_AUTH_TOKEN }}
           CODEBUDDY_API_KEY: ${{ secrets.CODEBUDDY_API_KEY }}
           CODEBUDDY_INTERNET_ENVIRONMENT: internal
-          CODEBUDDY_MODEL: ${{ inputs.model || 'deep-model' }}
+          CODEBUDDY_MODEL: ${{ inputs.model || 'kimi-k3.1-pro' }}
+          CODEBUDDY_FALLBACK_MODEL: ${{ inputs.fallback_model || 'glm-5.4' }}
+          CODEBUDDY_EFFORT: ${{ inputs.effort || 'max' }}
+          CODEBUDDY_CONTEXT_WINDOW: ${{ inputs.context_window || '1m' }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
           SMTP_USER: ${{ secrets.SMTP_USER }}
