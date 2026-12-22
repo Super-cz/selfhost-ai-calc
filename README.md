@@ -7,7 +7,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 
 ---
 
-## Verified Self-Hosting Sizing Matrix (17 Tools)
+## Verified Self-Hosting Sizing Matrix (18 Tools)
 
 | Tool Calculator | Category | Min RAM | Base CPU | GPU Needed | Cheapest Matched Host | Interactive Tool |
 | :--- | :--- | ---: | ---: | :--- | :--- | :--- |
@@ -18,6 +18,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 | [`vllm`](https://super-cz.github.io/selfhost-ai-calc/tools/vllm/) | LLM Inference | 32.0 GB | 8 vCPU | Yes (8GB+) | $158.00/mo (Vast.ai RTX 3090 (24GB)) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/vllm/) |
 | [`crawl4ai`](https://super-cz.github.io/selfhost-ai-calc/tools/crawl4ai/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/crawl4ai/) |
 | [`litellm`](https://super-cz.github.io/selfhost-ai-calc/tools/litellm/) | AI Gateway | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/litellm/) |
+| [`nanobot`](https://super-cz.github.io/selfhost-ai-calc/tools/nanobot/) | AI Agents | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/nanobot/) |
 | [`qdrant`](https://super-cz.github.io/selfhost-ai-calc/tools/qdrant/) | RAG & Vector DB | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/qdrant/) |
 | [`arcreel`](https://super-cz.github.io/selfhost-ai-calc/tools/arcreel/) | AI Agents | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/arcreel/) |
 | [`skillhub`](https://super-cz.github.io/selfhost-ai-calc/tools/skillhub/) | AI Agents | 8.0 GB | 4 vCPU | Optional | $8.49/mo (Hetzner CX32) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/skillhub/) |
@@ -39,10 +40,10 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 - [ollama vs vllm](https://super-cz.github.io/selfhost-ai-calc/comparisons/ollama-vs-vllm/) — RAM, GPU & TCO Matrix
 - [aide vs arcreel](https://super-cz.github.io/selfhost-ai-calc/comparisons/aide-vs-arcreel/) — RAM, GPU & TCO Matrix
 - [aide vs dify](https://super-cz.github.io/selfhost-ai-calc/comparisons/aide-vs-dify/) — RAM, GPU & TCO Matrix
+- [aide vs nanobot](https://super-cz.github.io/selfhost-ai-calc/comparisons/aide-vs-nanobot/) — RAM, GPU & TCO Matrix
 - [aide vs open-webui](https://super-cz.github.io/selfhost-ai-calc/comparisons/aide-vs-open-webui/) — RAM, GPU & TCO Matrix
 - [aide vs skillhub](https://super-cz.github.io/selfhost-ai-calc/comparisons/aide-vs-skillhub/) — RAM, GPU & TCO Matrix
 - [arcreel vs dify](https://super-cz.github.io/selfhost-ai-calc/comparisons/arcreel-vs-dify/) — RAM, GPU & TCO Matrix
-- [arcreel vs open-webui](https://super-cz.github.io/selfhost-ai-calc/comparisons/arcreel-vs-open-webui/) — RAM, GPU & TCO Matrix
 
 ## Latest Daily LLM API Benchmark Snapshot (`2026-12-22`)
 
