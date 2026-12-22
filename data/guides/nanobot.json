@@ -1,0 +1,141 @@
+{
+  "slug": "nanobot",
+  "title": "nanobot Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "HKUDS/nanobot",
+  "repo_url": "https://github.com/HKUDS/nanobot",
+  "category": "AI Agents",
+  "updated_at": "2026-12-22",
+  "verified_version": "v0.5.1",
+  "stars_snapshot": 50925,
+  "license": "MIT",
+  "summary": "nanobot v0.5.1 is a Python 3.11+ personal AI agent with a browser WebUI, terminal interface, chat-channel connectors, and one background gateway. Its official Compose stack builds a Python 3.12 and Node 24 multi-stage image and mounts ~/.nanobot; it does not deploy PostgreSQL, Redis, a vector database, or an LLM runtime, so provider API charges and any local inference capacity remain external.",
+  "verdict_150w": "Self-host nanobot if you want one private gateway for the WebUI, terminal, and chat channels, with agent state under your control. Budget at least 2 GB RAM, 2 vCPU, and 20 GB disk for cloud-hosted models; choose 4 GB when several channels or parallel tool runs are routine. No GPU is needed unless you add Ollama, vLLM, or LM Studio, which requires separate sizing. Use a managed assistant instead if occasional chat does not justify patching, backups, secret rotation, and recovery. The main trade-off is blast radius: remote chat messages can trigger tools in selected workspaces, so a leaked token or unsafe folder permission can expose files and credentials. Keep both published ports on loopback, require a strong NANOBOT_WEB_TOKEN, restrict workspaces, and test restores of ~/.nanobot. Provider latency and usage charges remain external; self-hosting transfers control and operational responsibility to you, not the model bill away.",
+  "hardware_profile": {
+    "base_ram_gb": 2.0,
+    "per_10_users_ram_gb": 0.5,
+    "base_vcpu": 2,
+    "base_disk_gb": 20,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 0.75,
+      "database_cache": 0.0,
+      "vector_index": 0.0,
+      "os_headroom": 1.25
+    },
+    "saas_cloud_equivalent_usd_mo": 20.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "x-common-config: &common-config\n  build:\n    context: .\n    dockerfile: Dockerfile\n    args:\n      NANOBOT_CHANNELS: ${NANOBOT_CHANNELS:-whatsapp}\n  environment:\n    NANOBOT_DOCKER_BOOTSTRAP: \"1\"\n    NANOBOT_WEB_TOKEN: ${NANOBOT_WEB_TOKEN:?set_nanobot_web_token_in_dotenv}\n  volumes:\n    - ~/.nanobot:/home/nanobot/.nanobot\n  cap_drop:\n    - ALL\n  cap_add:\n    - CHOWN\n    - SETGID\n    - SETUID\n  security_opt:\n    - no-new-privileges:true\n\nservices:\n  nanobot-gateway:\n    container_name: nanobot-gateway\n    <<: *common-config\n    command: [\"gateway\"]\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:18790:18790\"\n      - \"127.0.0.1:8765:8765\"\n    deploy:\n      resources:\n        limits:\n          cpus: \"1\"\n          memory: 1G\n        reservations:\n          cpus: \"0.25\"\n          memory: 256M\n\n  nanobot-cli:\n    <<: *common-config\n    profiles:\n      - cli\n    command: [\"status\"]\n    stdin_open: true\n    tty: true\n",
+    "default_port": 8765,
+    "container_service_name": "nanobot-gateway",
+    "env_vars": [
+      {
+        "name": "NANOBOT_WEB_TOKEN",
+        "default": "",
+        "description": "Required by this hardened Compose template, although upstream permits an empty default. Generate a 64-character hexadecimal value with openssl rand -hex 32 and store it only in the mode-0600 .env file or a secret manager.",
+        "required": true
+      },
+      {
+        "name": "NANOBOT_CHANNELS",
+        "default": "whatsapp",
+        "description": "Comma-separated channel dependency sets passed to the Dockerfile build argument; the official default installs WhatsApp support.",
+        "required": false
+      },
+      {
+        "name": "NANOBOT_DOCKER_BOOTSTRAP",
+        "default": "1",
+        "description": "Enables the container bootstrap path used by the official image entrypoint; keep this enabled for the supplied Compose deployment.",
+        "required": true
+      }
+    ],
+    "reverse_proxy_caddyfile": "nanobot.example.com {\n  encode zstd gzip\n  reverse_proxy 127.0.0.1:8765\n}\n"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Clone the verified release and create secrets",
+      "description": "Start from the v0.5.1 tag rather than an untracked main-branch checkout. The persistent host directory is created before Compose can create it as root, and restrictive umask keeps the generated web token out of other users' read path.",
+      "commands": "cd \"$HOME\"\ngit clone --branch v0.5.1 --depth 1 https://github.com/HKUDS/nanobot.git\ncd nanobot\nmkdir -p \"$HOME/.nanobot\"\numask 077\nprintf 'NANOBOT_WEB_TOKEN=%s\\nNANOBOT_CHANNELS=whatsapp\\n' \"$(openssl rand -hex 32)\" > .env"
+    },
+    {
+      "step_title": "2. Install the loopback-bound Compose file and build",
+      "description": "Preserve the upstream file for comparison, then install the template from this guide. It retains the real build context, WhatsApp build argument, UID-oriented capabilities, resource limits, gateway command, and CLI profile while binding both published ports to loopback. Build the WebUI builder and Python runtime from the checked-out Dockerfile.",
+      "commands": "cd \"$HOME/nanobot\"\ncp docker-compose.yml docker-compose.upstream.yml\ncat > docker-compose.yml <<'YAML'\nx-common-config: &common-config\n  build:\n    context: .\n    dockerfile: Dockerfile\n    args:\n      NANOBOT_CHANNELS: ${NANOBOT_CHANNELS:-whatsapp}\n  environment:\n    NANOBOT_DOCKER_BOOTSTRAP: \"1\"\n    NANOBOT_WEB_TOKEN: ${NANOBOT_WEB_TOKEN:?set_nanobot_web_token_in_dotenv}\n  volumes:\n    - ~/.nanobot:/home/nanobot/.nanobot\n  cap_drop:\n    - ALL\n  cap_add:\n    - CHOWN\n    - SETGID\n    - SETUID\n  security_opt:\n    - no-new-privileges:true\nservices:\n  nanobot-gateway:\n    container_name: nanobot-gateway\n    <<: *common-config\n    command: [\"gateway\"]\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:18790:18790\"\n      - \"127.0.0.1:8765:8765\"\n    deploy:\n      resources:\n        limits:\n          cpus: \"1\"\n          memory: 1G\n        reservations:\n          cpus: \"0.25\"\n          memory: 256M\n  nanobot-cli:\n    <<: *common-config\n    profiles:\n      - cli\n    command: [\"status\"]\n    stdin_open: true\n    tty: true\nYAML\ndocker compose config -q\ndocker compose up -d --build nanobot-gateway\ndocker compose ps"
+    },
+    {
+      "step_title": "3. Verify the gateway and configure a model",
+      "description": "Check process state, the CLI's gateway status, the WebUI listener, and live memory before exposing the service. A successful root-page response proves HTTP reachability, not model authentication. In the WebUI, open Settings, then Models, and add an OpenRouter, Anthropic, OpenAI, Gemini, DeepSeek, OAuth, Ollama, vLLM, or LM Studio preset.",
+      "commands": "cd \"$HOME/nanobot\"\ndocker compose logs --tail=100 nanobot-gateway\ndocker compose exec nanobot-gateway nanobot gateway status\ncurl -I --max-time 10 http://127.0.0.1:8765/\ndocker stats --no-stream nanobot-gateway"
+    },
+    {
+      "step_title": "4. Create a consistent pre-upgrade backup",
+      "description": "Stop writes briefly so the state archive is internally consistent. Keep the token-bearing .env backup separate from the state archive, protect both with mode 0600, and copy them off the host. Back up any agent workspace located outside ~/.nanobot as a separate recovery item.",
+      "commands": "cd \"$HOME/nanobot\"\ndocker compose stop nanobot-gateway\ntar -C \"$HOME\" -czf \"$HOME/nanobot-state-$(date +%Y%m%d-%H%M%S).tgz\" .nanobot\ncp .env \"$HOME/nanobot-env-backup\"\nchmod 600 \"$HOME/nanobot-env-backup\"\ndocker compose start nanobot-gateway"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "nanobot-gateway exited with code 137",
+      "cause": "A busy gateway can exceed the official 1G container limit during overlapping agent runs or tool execution; the host kernel can also kill it when physical RAM and swap are exhausted. Exit code 137 alone is ambiguous, so confirm OOMKilled before changing sizing.",
+      "fix_commands": "cd \"$HOME/nanobot\"\ndocker inspect nanobot-gateway --format '{{.State.ExitCode}} OOMKilled={{.State.OOMKilled}}'\nfree -m\nsudo dmesg -T | grep -iE 'out of memory|killed process' | tail -n 20\n# Only after confirming OOMKilled on a host with at least 4 GB RAM, apply a targeted 2G limit:\npython3 - <<'PY'\nfrom pathlib import Path\np = Path(\"docker-compose.yml\")\ntext = p.read_text()\nold = \"          memory: 1G\"\nassert text.count(old) == 1, \"expected exactly one gateway memory limit\"\np.write_text(text.replace(old, \"          memory: 2G\", 1))\nPY\ndocker compose config -q\ndocker compose up -d --force-recreate nanobot-gateway\ndocker inspect nanobot-gateway --format 'Memory bytes={{.HostConfig.Memory}}'"
+    },
+    {
+      "error_signature": "bind: address already in use or Bind for 127.0.0.1:8765 failed: port is already allocated",
+      "cause": "Another WebUI or host process already owns TCP 8765. The container's internal port must remain 8765, but its loopback-facing host port can move without changing the application.",
+      "fix_commands": "cd \"$HOME/nanobot\"\nsudo ss -ltnp '( sport = :8765 )'\nsudo ss -ltnp '( sport = :18765 )'\n# Keep container port 8765 and move only the loopback-facing host port after confirming 18765 is free.\npython3 - <<'PY'\nfrom pathlib import Path\np = Path(\"docker-compose.yml\")\ntext = p.read_text()\nold = \"      - \\\"127.0.0.1:8765:8765\\\"\"\nassert text.count(old) == 1, \"expected exactly one WebUI port mapping\"\np.write_text(text.replace(old, \"      - \\\"127.0.0.1:18765:8765\\\"\", 1))\nPY\nsudo python3 - <<'PY'\nfrom pathlib import Path\np = Path(\"/etc/caddy/Caddyfile\")\ntext = p.read_text()\nold = \"reverse_proxy 127.0.0.1:8765\"\nassert text.count(old) == 1, \"expected exactly one nanobot Caddy upstream\"\np.write_text(text.replace(old, \"reverse_proxy 127.0.0.1:18765\", 1))\nPY\ndocker compose config -q\nsudo caddy validate --config /etc/caddy/Caddyfile\ndocker compose up -d --force-recreate nanobot-gateway\nsudo systemctl reload caddy\ncurl -I --max-time 10 http://127.0.0.1:18765/"
+    },
+    {
+      "error_signature": "PermissionError: [Errno 13] Permission denied: '/home/nanobot/.nanobot'",
+      "cause": "The bind-mounted state directory or files inside it are owned by root or another UID, preventing the image's UID 1000 user from reading or writing state. CHOWN, SETUID, and SETGID capabilities cannot correct every pre-existing host ACL or filesystem mount restriction.",
+      "fix_commands": "cd \"$HOME/nanobot\"\ndocker compose logs --tail=100 nanobot-gateway\nsudo chown -R 1000:1000 \"$HOME/.nanobot\"\ndocker compose restart nanobot-gateway\ndocker compose exec nanobot-gateway id"
+    },
+    {
+      "error_signature": "502 Bad Gateway from Caddy",
+      "cause": "Caddy cannot establish an upstream connection because the gateway is down, the Caddyfile targets the wrong port, or Caddy runs in a container where 127.0.0.1 refers to Caddy itself rather than the Docker host. The supplied Caddyfile assumes Caddy runs directly on the host.",
+      "fix_commands": "cd \"$HOME/nanobot\"\ndocker compose ps nanobot-gateway\ncurl -i --max-time 10 http://127.0.0.1:8765/\ndocker compose logs --tail=100 nanobot-gateway\nsudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy"
+    },
+    {
+      "error_signature": "401 Unauthorized or the WebUI rejects the login token",
+      "cause": "The browser is using an old token, NANOBOT_WEB_TOKEN changed without recreating the container, or the opened login URL omitted the fragment after the # character. The README specifically requires opening the complete login link when using remote SSH access.",
+      "fix_commands": "cd \"$HOME/nanobot\"\ndocker compose up -d --force-recreate nanobot-gateway\ndocker compose exec nanobot-gateway sh -c 'test -n \"$NANOBOT_WEB_TOKEN\" && echo \"Web token is loaded\"'\ndocker compose logs --tail=50 nanobot-gateway\n# Reopen the complete current login link, including its # fragment; do not share that link or token in logs."
+    },
+    {
+      "error_signature": "failed to solve: process \"/bin/sh -c npm run build\" did not complete successfully: exit code: 137",
+      "cause": "The Node 24 WebUI builder exhausted host or BuildKit memory during the multi-stage image build. The gateway's runtime memory limit does not constrain this build stage, and a running gateway can leave too little build headroom on a small host.",
+      "fix_commands": "free -m\ncd \"$HOME/nanobot\"\ndocker compose stop nanobot-gateway\ndocker compose build nanobot-gateway\ndocker compose up -d nanobot-gateway\n# If the kernel again reports OOM, build on a larger host instead of repeatedly restarting the failed build."
+    }
+  ],
+  "architecture_notes": "Nanobot is an agent control plane, not a model-serving stack. The final image is Python 3.12 on Debian Bookworm; Node 24 appears only in the builder stage that compiles the WebUI. Idle memory therefore comes mainly from one Python gateway, enabled channel SDKs, HTTP and WebSocket clients, and static UI delivery. The official Compose reservation is 256 MB, with a 1 GB memory and one-CPU limit. My 2 GB host profile assigns 0.75 GB to app_core and 1.25 GB to os_headroom. The app_core figure is a working-set allowance, not another cgroup limit: a busy gateway can consume headroom before reaching its 1G cap. database_cache and vector_index are deliberately zero because the supplied stack contains no PostgreSQL, Redis, vector store, or separate inference server.\n\nTwo vCPUs are a host floor, not an attempt to override the official one-CPU container limit; the second CPU leaves capacity for the kernel, Docker, SSH, and build or tool bursts. Twenty GB disk is likewise an operational floor for the OS, image layers, BuildKit cache, logs, backups, and application state, not a measured upstream requirement. Failed builds can leave dangling layers, while old images and local archives can fill the filesystem. Monitor df output and prune only after the replacement image is verified. Frequent local builds or parallel tool workloads justify 4 GB RAM and additional free disk.\n\nConcurrency is the memory multiplier. Each active run can retain conversation history, tool schemas, streamed deltas, file excerpts, and tool output until completion. Four WebUI panes and queued follow-ups allow work to overlap, while channel adapters add persistent connections and buffers. Remote model weights never enter host RAM, but larger prompts and responses still create transient allocations, and slow providers hold those allocations longer. CPU spikes come from file parsing, Git or shell tools, cryptography, and media handling; provider latency is normally the visible bottleneck. There is no bundled Celery-style worker fleet or vector-indexing job. A gateway restart interrupts in-flight work, so verify queued-follow-up recovery rather than assuming a durable worker queue. Any MCP server, document indexer, or local model added later needs its own RSS and spike budget. Treat 0.5 GB per ten additional active sessions as an initial allowance, not a guarantee.\n\nThe only application volume in official Compose is ~/.nanobot mounted at /home/nanobot/.nanobot. Concrete recovery failures include a token-only backup that omits application state, a state-only backup that omits the .env login token, a live archive that catches files mid-write, and a root-owned restore that produces Errno 13 for container UID 1000. Stop the gateway for a consistent archive, protect both state and .env, and separately back up any workspace selected outside that directory. The entrypoint's ownership capabilities do not fix every pre-existing ACL or filesystem mount restriction.\n\nAvailability failures have distinct signatures and remedies. The 1G runtime cgroup can kill a busy gateway while the host still has free RAM, whereas the Node builder can exhaust BuildKit memory before that runtime limit applies; exit code 137 alone is not proof, so inspect OOMKilled and kernel logs. A host-port collision prevents startup, a stale token produces login rejection, and Caddy running in another container cannot reach the Docker host through its own 127.0.0.1. Provider DNS failures, authentication errors, or timeouts can stall responses without indicating local memory pressure. Finally, a full disk can interrupt state writes just as effectively as an OOM kill. Keep both published ports on loopback and size any inference service independently.",
+  "faqs": [
+    {
+      "question": "Is 1 GB RAM enough for a small nanobot server?",
+      "answer": "The gateway might idle within 1 GB, but that is not a safe whole-host floor. Official Compose reserves 256 MB and caps the service at 1 GB; Docker, the kernel, logging, SSH, and image builds still need memory. Use 2 GB RAM and 2 vCPU for a minimal cloud-API deployment. Choose 4 GB when enabling several channels, running frequent parallel tool tasks, or building images on the same host. If the gateway reaches its 1G cgroup limit while the host remains idle, raise only the container limit after adding host RAM."
+    },
+    {
+      "question": "Does nanobot need PostgreSQL, Redis, a vector database, or a GPU?",
+      "answer": "None is present in the supplied v0.5.1 Compose topology. It builds one application image shared by the gateway and CLI profile, persists ~/.nanobot, and relies on configured model providers or local model servers. Consequently, the sizing profile assigns zero memory to database_cache and vector_index, and requires_gpu is false. Do not add infrastructure merely to imitate a heavier RAG platform. If a selected MCP server or extension introduces its own database, size that service from observed usage rather than hiding it inside nanobot's allowance."
+    },
+    {
+      "question": "How should I size Ollama, vLLM, or LM Studio beside nanobot?",
+      "answer": "Treat local inference as a second workload, not a free feature of the 2 GB gateway host. Initial Q4 VRAM allowances are 6 GB for 7B, 10 GB for 14B, 22 GB for 32B, and 44 GB for 70B models, with additional capacity for the runtime and KV cache. Long contexts can make KV memory substantial, so do not equate quantized weight size with total VRAM. CPU inference avoids VRAM but consumes system RAM and competes for the gateway's CPU. Isolate the inference service, define its own memory limit, and test prompt throughput under concurrent agent runs."
+    },
+    {
+      "question": "How do I calculate hosted model cost and interpret the SaaS equivalent?",
+      "answer": "Use monthly input tokens times the input rate plus output tokens times the output rate. With the supplied OpenRouter snapshot, Google Gemma 3 4B at 10 million input and 2 million output tokens costs 10 × $0.04 + 2 × $0.05 = $0.50 for that month, excluding VPS, storage, network, and retries. The $20 saas_cloud_equivalent_usd_mo value is a planning benchmark for a hosted personal-assistant budget, not a quoted nanobot subscription price. Provider rates and token volume should be recalculated from actual logs before making a migration decision."
+    },
+    {
+      "question": "When should I enable docker-compose.bwrap.yml?",
+      "answer": "Use that override only when a required Bubblewrap-isolated tool cannot run under the baseline sandbox. The upstream override adds SYS_ADMIN and sets both AppArmor and seccomp to unconfined for the gateway and CLI. Those settings materially weaken container isolation, especially for an agent that executes tools and handles chat-originated instructions. Keep the default cap_drop and no-new-privileges configuration otherwise. If the override is necessary, restrict workspaces and credentials, keep ports on loopback, review tool trust boundaries, and launch with docker compose -f docker-compose.yml -f docker-compose.bwrap.yml up -d."
+    },
+    {
+      "question": "What is the safest upgrade and rollback procedure?",
+      "answer": "First stop the gateway and archive ~/.nanobot, the .env token file, and any external workspace. Record the currently running tag and test restoration permissions. Fetch tags, inspect the target release notes, check out an explicit new tag, then run docker compose up -d --build nanobot-gateway and verify logs, CLI status, HTTP reachability, and memory. Avoid upgrading directly from an unreviewed main branch. For rollback, stop the gateway, restore the prior state only if the new version did not migrate it irreversibly, check out v0.5.1, and rebuild. Keep multiple off-host backups so a corrupt active archive is not the sole recovery point."
+    }
+  ]
+}
