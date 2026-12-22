@@ -1,0 +1,170 @@
+{
+  "slug": "rome",
+  "title": "Rome Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "rome-os/rome",
+  "repo_url": "https://github.com/rome-os/rome",
+  "category": "AI Agents",
+  "updated_at": "2026-12-22",
+  "verified_version": "node-core-darwin-arm64-v0.1.16",
+  "stars_snapshot": 1166,
+  "license": "MIT",
+  "summary": "Rome is a TypeScript and Node.js 24 agent OS for recursive agents, persistent apps, scheduled work, and browser automation, packaged with Chromium and an isolated signer. The supplied Compose stack has no dedicated database, Redis, vector store, or GPU inference runtime; application state and signing keys live in Docker volumes.",
+  "verdict_150w": "Rome is a browser-equipped agent environment, not a lightweight webhook runner. Use a dedicated VM with at least 4 GB RAM, 4 vCPUs, and 40 GB of NVMe storage as the practical single-user floor; choose 8 GB before running recursive jobs, source builds, or several Chromium sessions concurrently. Self-host when persistent workspaces, local signing keys, inspectable apps, and network control justify operating Docker. Prefer Rome Cloud when you cannot maintain browser dependencies, builds, volume backups, and isolation, or when you need a turnkey multi-tenant control plane. The decisive trade-off is operational exposure, not GPU serving: Compose includes no local LLM, database, Redis, or vector store, but the main container combines Node.js and Chromium with SYS_ADMIN, FUSE access, unconfined AppArmor, and a 1 GB shared-memory limit. Memory spikes can trigger OOM kills, incorrect volume ownership can break signer access, and public first-run onboarding can be claimed. Keep host port 8080 on loopback and host execution disabled.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 2.0,
+    "base_vcpu": 4,
+    "base_disk_gb": 40,
+    "requires_gpu": false,
+    "optional_local_llm": false,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 2.0,
+      "database_cache": 0.0,
+      "vector_index": 0.0,
+      "os_headroom": 2.0
+    },
+    "saas_cloud_equivalent_usd_mo": 0.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "name: rome\n\nservices:\n  rome:\n    stop_grace_period: 60s\n    image: yunfanye/rome\n    build:\n      context: .\n      dockerfile: Dockerfile\n      args:\n        ROME_DOCKER_APP_CODE_MODE: ${ROME_DOCKER_APP_CODE_MODE:-source}\n    ports:\n      - \"127.0.0.1:8080:8080\"\n    volumes:\n      - app:/app\n      - user-home:/home/user\n      - rome-home:/home/rome\n      - ssh-host-keys:/etc/ssh/ssh_host_keys\n      - ${ROME_HOST_EXECUTION_SOCKET_DIR:-/run/rome-host}:/run/rome-host\n      - signer-sock:/run/rome-signer:ro\n    env_file:\n      - .env\n    environment:\n      NODE_ENV: production\n      WEB_HOST: 0.0.0.0\n      TS_HOSTNAME: rome\n      ROME_ENABLE_CHROME: \"1\"\n      ROME_ENABLE_CDP_AUTOMATION: \"${ROME_ENABLE_CDP_AUTOMATION:-false}\"\n      ROME_CHROME_CDP_PORT: \"9222\"\n      ROME_CHROME_FULLSCREEN: \"0\"\n      ROME_CHROME_CLIPBOARD_DEFAULT_SETTING: allow\n      ROME_NOVNC_PORT: \"6080\"\n      ROME_DOCKER_APP_CODE_MODE: \"${ROME_DOCKER_APP_CODE_MODE:-source}\"\n      ROME_DOCKER_USER_MODE: \"${ROME_DOCKER_USER_MODE:-multi}\"\n      ROME_HOST_EXECUTION_ENABLED: \"${ROME_HOST_EXECUTION_ENABLED:-false}\"\n      ROME_HOST_EXECUTION_SOCKET: \"${ROME_HOST_EXECUTION_SOCKET:-/run/rome-host/control.sock}\"\n      ROME_SIGNER_SOCKET: /run/rome-signer/signer.sock\n    cap_add:\n      - SYS_ADMIN\n    shm_size: 1gb\n    devices:\n      - /dev/fuse:/dev/fuse\n    security_opt:\n      - apparmor:unconfined\n    restart: unless-stopped\n    depends_on:\n      - signer\n    healthcheck:\n      test: [\"CMD\", \"node\", \"-e\", \"fetch('http://127.0.0.1:9368/health').then(r=>{if(!r.ok)throw 1}).catch(()=>process.exit(1))\"]\n      interval: 30s\n      timeout: 10s\n      retries: 3\n      start_period: 30s\n\n  signer:\n    image: yunfanye/rome\n    entrypoint: [\"node\", \"/opt/rome/packages/signer/dist/main.js\"]\n    user: \"10001:10001\"\n    read_only: true\n    cap_drop:\n      - ALL\n    security_opt:\n      - no-new-privileges:true\n    network_mode: none\n    environment:\n      SIGNER_AUDIENCE: \"${PANTHEON_BASE_ORIGIN:-https://romeos.cc}\"\n      SIGNER_KEY_DIR: /keys\n      SIGNER_SOCKET: /run/rome-signer/signer.sock\n    volumes:\n      - signer-key:/keys\n      - signer-sock:/run/rome-signer\n    restart: unless-stopped\n\nvolumes:\n  app:\n  user-home:\n  rome-home:\n  ssh-host-keys:\n  signer-key:\n  signer-sock:\n",
+    "default_port": 8080,
+    "container_service_name": "rome",
+    "env_vars": [
+      {
+        "name": "ROME_DOCKER_APP_CODE_MODE",
+        "default": "source",
+        "description": "Selects the source application-code mode used by both the Docker build and runtime, matching the repository default.",
+        "required": false
+      },
+      {
+        "name": "ROME_DOCKER_USER_MODE",
+        "default": "multi",
+        "description": "Controls Rome's Docker user mode; the official Compose configuration defaults to multi.",
+        "required": false
+      },
+      {
+        "name": "ROME_ENABLE_CDP_AUTOMATION",
+        "default": "false",
+        "description": "Enables Chrome DevTools Protocol automation when explicitly set to true; keep it false unless the workflow requires it.",
+        "required": false
+      },
+      {
+        "name": "ROME_HOST_EXECUTION_ENABLED",
+        "default": "false",
+        "description": "Permits submission to the host helper through its control socket; false prevents host execution even though the socket directory is mounted.",
+        "required": false
+      },
+      {
+        "name": "ROME_HOST_EXECUTION_SOCKET_DIR",
+        "default": "/run/rome-host",
+        "description": "Host directory bind-mounted at /run/rome-host for the optional helper control socket.",
+        "required": false
+      },
+      {
+        "name": "ROME_HOST_EXECUTION_SOCKET",
+        "default": "/run/rome-host/control.sock",
+        "description": "Container path to the optional host helper control socket; the helper must create this socket before host execution is enabled.",
+        "required": false
+      },
+      {
+        "name": "PANTHEON_BASE_ORIGIN",
+        "default": "https://romeos.cc",
+        "description": "Rome Cloud origin used by the instance and as the signer's audience; recreate both services after changing it.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "rome.example.com {\n  encode zstd gzip\n  reverse_proxy 127.0.0.1:8080\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Verify host capacity and check out the verified source tag",
+      "description": "Use an isolated Linux VM with Docker, the Compose plugin, at least 4 GB RAM, 4 vCPUs, and 40 GB free storage. The supplied latest tag names a platform-specific package but identifies a valid monorepo source snapshot; it is not asserted to be a Docker Hub image tag.",
+      "commands": "free -h\ndf -h .\ndocker version\ndocker compose version\ngit clone --branch node-core-darwin-arm64-v0.1.16 --depth 1 https://github.com/rome-os/rome.git\ncd rome\ngit describe --tags --always"
+    },
+    {
+      "step_title": "2. Create the runtime environment and hardened Compose file",
+      "description": "Save this guide's compose_yaml verbatim as compose.selfhost.yml in the repository root. It changes the upstream host port 80 publication to loopback port 8080, uses a named SSH host-key volume, and omits the optional OpenTelemetry collector so telemetry remains off. Then create the .env file consumed by both the template and signer interpolation.",
+      "commands": "umask 077\ncat > .env <<'EOF'\nROME_DOCKER_APP_CODE_MODE=source\nROME_DOCKER_USER_MODE=multi\nROME_ENABLE_CDP_AUTOMATION=false\nROME_HOST_EXECUTION_ENABLED=false\nROME_HOST_EXECUTION_SOCKET_DIR=/run/rome-host\nPANTHEON_BASE_ORIGIN=https://romeos.cc\nEOF\ndocker compose -f compose.selfhost.yml config --quiet"
+    },
+    {
+      "step_title": "3. Build the checked-out source and start Rome plus its signer",
+      "description": "Building from the pinned checkout avoids assuming that an unversioned Docker Hub tag matches the source release. The pnpm and TypeScript build can require more transient RAM than an idle runtime; use an 8 GB builder or the published image if a 4 GB host cannot complete the build.",
+      "commands": "docker compose -f compose.selfhost.yml build --pull rome\ndocker compose -f compose.selfhost.yml up -d --no-build\ndocker compose -f compose.selfhost.yml ps"
+    },
+    {
+      "step_title": "4. Verify the internal health check and complete onboarding privately",
+      "description": "Port 9368 is deliberately container-internal, while the dashboard is available only through the loopback mapping on host port 8080. Check both before exposing a proxy. For first-run onboarding, forward port 8080 over SSH and browse to http://127.0.0.1:8080; the first visitor can claim an exposed instance.",
+      "commands": "docker compose -f compose.selfhost.yml exec -T rome node -e \"fetch('http://127.0.0.1:9368/health').then(async r=>{console.log(r.status,await r.text());process.exit(r.ok?0:1)}).catch(e=>{console.error(e);process.exit(1)})\"\ncurl --fail --show-error --silent http://127.0.0.1:8080/ >/dev/null\ndocker stats --no-stream\n# Run from your workstation, substituting its actual SSH login and server address:\nssh -L 8080:127.0.0.1:8080 admin@server-address"
+    },
+    {
+      "step_title": "5. Enable HTTPS only after private onboarding",
+      "description": "Install Caddy on the host, replace the sample DNS name in the supplied Caddyfile with a real name pointing to the server, and reload it. Caddy forwards WebSocket upgrades automatically. Do not publish container ports 9222, 6080, or 9368 publicly, and add an identity-aware access layer if the workspace should not be reachable by every network visitor.",
+      "commands": "caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy\ncurl --fail --show-error --head https://rome.example.com\ndocker compose -f compose.selfhost.yml logs --tail=80 rome signer"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "rome exited with code 137, or docker inspect reports OOMKilled=true",
+      "cause": "Chromium, recursive Node.js work, and application builds have exhausted host memory. The configured 1 GB /dev/shm is memory-backed and must be included in the budget; a nominal 4 GB host with other tenants can therefore still kill the main process.",
+      "fix_commands": "free -h\ndocker inspect \"$(docker compose -f compose.selfhost.yml ps -q rome)\" --format '{{.State.OOMKilled}} {{.State.ExitCode}}'\ndocker stats --no-stream\n# Stop other workloads or resize the VM to 8 GB, then recreate the stack without deleting volumes:\ndocker compose -f compose.selfhost.yml up -d --no-build --force-recreate rome"
+    },
+    {
+      "error_signature": "Chromium startup fails with No space left on device or shared-memory mapping errors",
+      "cause": "The browser cannot map enough shared memory. Docker's normal 64 MB /dev/shm is insufficient for this image; the repository explicitly sets shm_size to 1 GB, and recreating with an older override file can silently remove that setting.",
+      "fix_commands": "docker compose -f compose.selfhost.yml exec -T rome df -h /dev/shm\ndocker compose -f compose.selfhost.yml config | grep -A2 -B2 shm_size\ndocker compose -f compose.selfhost.yml up -d --no-build --no-deps --force-recreate rome"
+    },
+    {
+      "error_signature": "curl: (7) Failed to connect to 127.0.0.1 port 9368",
+      "cause": "The health endpoint listens inside the Rome container and is not published on the host. This is intentional; probing it from the host tests the wrong network namespace rather than proving that Rome is down.",
+      "fix_commands": "docker compose -f compose.selfhost.yml ps rome\ndocker compose -f compose.selfhost.yml exec -T rome node -e \"fetch('http://127.0.0.1:9368/health').then(r=>{console.log(r.status);process.exit(r.ok?0:1)}).catch(()=>process.exit(1))\"\ndocker compose -f compose.selfhost.yml logs --tail=100 rome"
+    },
+    {
+      "error_signature": "signer logs EACCES: permission denied under /keys",
+      "cause": "The signer runs as UID and GID 10001 with a read-only root filesystem. A restored or manually initialized signer-key volume with incompatible ownership prevents key access; Rome Cloud authentication then fails because signed requests are unavailable.",
+      "fix_commands": "docker compose -f compose.selfhost.yml logs --tail=100 signer\ndocker compose -f compose.selfhost.yml run --rm --no-deps --user root --entrypoint chown signer -R 10001:10001 /keys\ndocker compose -f compose.selfhost.yml up -d --no-build --force-recreate signer rome\n# Preserve signer-key: deleting it changes the instance identity."
+    },
+    {
+      "error_signature": "Docker build reports ERR_PNPM_FETCH_403, ERR_PNPM_FETCH_503, or repeated registry timeouts",
+      "cause": "The multi-stage Dockerfile fetches a large pnpm workspace closure. Unreliable registry or apt routes break the build even when the runtime host is healthy; the Dockerfile provides explicit NPM_REGISTRY and APT_MIRROR build arguments for this case.",
+      "fix_commands": "docker compose -f compose.selfhost.yml build --build-arg NPM_REGISTRY=https://registry.npmmirror.com --build-arg APT_MIRROR=mirrors.tuna.tsinghua.edu.cn rome\ndocker compose -f compose.selfhost.yml up -d --no-build"
+    },
+    {
+      "error_signature": "502 Bad Gateway from Caddy while container health is passing",
+      "cause": "Caddy is not running on the host network namespace, the supplied domain still points elsewhere, or the loopback publication was changed. A containerized Caddy instance cannot reach the host's 127.0.0.1:8080 by using its own loopback address.",
+      "fix_commands": "curl -v http://127.0.0.1:8080/\nss -ltnp | grep ':8080'\ncaddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy\nsudo journalctl -u caddy -n 80 --no-pager"
+    }
+  ],
+  "architecture_notes": "Rome's supplied deployment is a browser-capable Node.js 24 environment rather than a conventional API-plus-database stack. The main image carries the core, web application, agent tooling, Chromium, CDP, and noVNC support. A second container from the same image runs only the signer as UID 10001, with no network, a read-only root filesystem, all capabilities dropped, and a dedicated key volume. The 4 GB base budget assigns 2.0 GB to these application processes and 2.0 GB to operating-system headroom. That headroom deliberately includes up to 1 GB of memory-backed /dev/shm usage plus kernel, page-cache, and sudden-allocation margin; shm_size is a ceiling, not memory reserved when the container starts. database_cache and vector_index are zero because the supplied Compose contains neither a database nor a vector service.\n\nThe runtime bottleneck is concurrent agent work: recursive tool execution, application compilation, and Chromium rendering compete for CPU and memory inside the main environment. There is no separately deployed queue worker or indexing service whose concurrency can be tuned independently. Consequently, a quiet dashboard says little about peak demand; several active runs can create abrupt Node heap growth, browser process trees, and temporary build artifacts. The additional 2 GB per ten active users is a planning increment, not a safe concurrency guarantee. Sustained parallel sessions should start at 8 GB and be measured with docker stats.\n\nThe 4 vCPU and 40 GB NVMe floor is a conservative planning baseline, not a published upstream minimum. Both services share one image, but multi-stage pnpm build layers, Chromium, Docker logs, and persistent workspaces still consume transient and permanent storage. Keep free-space headroom for builds and backups instead of treating 40 GB as a guaranteed all-inclusive quota.\n\nPersistence spans app, user-home, rome-home, SSH host keys, and the signer's key and socket volumes. Back up all state volumes consistently, protect signer-key as an identity credential, and never treat a container recreate as a backup. The host-execution socket is a separate trust boundary and remains disabled by default.\n\nCommon OOM pitfalls are undersized swapless VMs, multiple Chrome sessions, source builds on the runtime host, and counting /dev/shm as free overhead. Exit code 137 requires checking OOMKilled rather than repeatedly restarting. The 60-second stop grace period helps active work terminate cleanly, but it cannot repair memory exhaustion or corrupted volume ownership.\n\nFailure isolation is uneven. The signer has no network by design, so attaching it to a bridge is not a valid repair for authentication failures; inspect its logs, /keys ownership, and shared signer-sock mount instead. The depends_on setting controls startup order, not signer readiness. If host execution is enabled before the helper creates /run/rome-host/control.sock, Rome has no usable helper endpoint; leaving the feature false avoids that path. A full /dev/shm can crash Chromium while the host still has free RAM, whereas a host OOM kill produces exit 137 and OOMKilled=true. Disk pressure can come from pnpm build cache and persistent workspaces, so inspect Docker usage before pruning and never use docker system prune --volumes as routine cleanup. Finally, container health on port 9368 cannot prove that the host 8080-to-8080 publication or Caddy's HTTPS route works.",
+  "faqs": [
+    {
+      "question": "Does Rome need PostgreSQL, Redis, or a vector database on this Compose stack?",
+      "answer": "No dedicated PostgreSQL, Redis, queue worker, or vector database appears in the supplied repository Compose file, so this profile does not invent memory for one. Rome still has persistent application and user state in named volumes. If a future deployment adds an external database or index, size and back it up separately rather than hiding it inside app_core."
+    },
+    {
+      "question": "Can Rome run without a GPU, and is a local LLM bundled?",
+      "answer": "A GPU is not required for the supplied services because there is no local inference runtime in the Compose stack. optional_local_llm is false for this verified deployment: model access is external to these containers and token charges remain separate. The generic VRAM tiers are reference sizes for separately operated quantized models, not Rome requirements or evidence of a bundled inference integration."
+    },
+    {
+      "question": "Why is the SaaS cloud equivalent field set to 0.0?",
+      "answer": "The supplied README describes Rome Cloud as a preview but provides no public subscription price, so 0.0 is an unavailable-price sentinel, not a claim that managed Rome is free. Infrastructure and model usage must be costed separately. For scale, the supplied OpenRouter snapshot lists Mistral Nemo at $0.029 input and $0.030 output per million tokens; that is API usage pricing, not a Rome Cloud subscription quote."
+    },
+    {
+      "question": "Which volumes must be backed up before an upgrade?",
+      "answer": "Back up app, user-home, rome-home, ssh-host-keys, and signer-key; signer-sock contains runtime IPC state and does not need archival. Stop Rome and the signer for a consistent file-level snapshot, encrypt the archive, and test restoration into a separate Docker project name. Losing signer-key can change the instance identity, while restoring it with wrong ownership can cause UID 10001 permission failures."
+    },
+    {
+      "question": "Why does the main container request SYS_ADMIN, FUSE, and AppArmor unconfined?",
+      "answer": "Those settings come directly from the repository's Compose file and support its desktop and filesystem environment, but they materially weaken container isolation. Run Rome on a dedicated VM rather than beside sensitive production workloads. Keep ROME_HOST_EXECUTION_ENABLED=false unless the host helper is intentionally installed, publish only loopback port 8080, and never expose CDP port 9222 to an untrusted network."
+    },
+    {
+      "question": "Why does verified_version contain a Darwin ARM64 package name?",
+      "answer": "node-core-darwin-arm64-v0.1.16 is the exact latest release or tag supplied for the monorepo, not a fabricated semantic version and not evidence of a matching Linux Docker Hub tag. The deployment therefore checks out that tag and builds the Linux image from its Dockerfile. Do not substitute the package tag into yunfanye/rome unless the registry independently confirms that such an image exists."
+    }
+  ]
+}
