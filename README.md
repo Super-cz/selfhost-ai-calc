@@ -7,7 +7,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 
 ---
 
-## Verified Self-Hosting Sizing Matrix (18 Tools)
+## Verified Self-Hosting Sizing Matrix (19 Tools)
 
 | Tool Calculator | Category | Min RAM | Base CPU | GPU Needed | Cheapest Matched Host | Interactive Tool |
 | :--- | :--- | ---: | ---: | :--- | :--- | :--- |
@@ -25,6 +25,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 | [`thesvg`](https://super-cz.github.io/selfhost-ai-calc/tools/thesvg/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/thesvg/) |
 | [`memory-os`](https://super-cz.github.io/selfhost-ai-calc/tools/memory-os/) | RAG & Vector DB | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/memory-os/) |
 | [`crucible`](https://super-cz.github.io/selfhost-ai-calc/tools/crucible/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/crucible/) |
+| [`rome`](https://super-cz.github.io/selfhost-ai-calc/tools/rome/) | AI Agents | 4.0 GB | 4 vCPU | Optional | $8.49/mo (Hetzner CX32) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/rome/) |
 | [`shopkeeper-agent`](https://super-cz.github.io/selfhost-ai-calc/tools/shopkeeper-agent/) | RAG & Vector DB | 8.0 GB | 4 vCPU | Optional | $8.49/mo (Hetzner CX32) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/shopkeeper-agent/) |
 | [`aide`](https://super-cz.github.io/selfhost-ai-calc/tools/aide/) | AI Agents | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/aide/) |
 | [`molio`](https://super-cz.github.io/selfhost-ai-calc/tools/molio/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/molio/) |
@@ -42,8 +43,8 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 - [aide vs dify](https://super-cz.github.io/selfhost-ai-calc/comparisons/aide-vs-dify/) — RAM, GPU & TCO Matrix
 - [aide vs nanobot](https://super-cz.github.io/selfhost-ai-calc/comparisons/aide-vs-nanobot/) — RAM, GPU & TCO Matrix
 - [aide vs open-webui](https://super-cz.github.io/selfhost-ai-calc/comparisons/aide-vs-open-webui/) — RAM, GPU & TCO Matrix
+- [aide vs rome](https://super-cz.github.io/selfhost-ai-calc/comparisons/aide-vs-rome/) — RAM, GPU & TCO Matrix
 - [aide vs skillhub](https://super-cz.github.io/selfhost-ai-calc/comparisons/aide-vs-skillhub/) — RAM, GPU & TCO Matrix
-- [arcreel vs dify](https://super-cz.github.io/selfhost-ai-calc/comparisons/arcreel-vs-dify/) — RAM, GPU & TCO Matrix
 
 ## Latest Daily LLM API Benchmark Snapshot (`2026-12-22`)
 
