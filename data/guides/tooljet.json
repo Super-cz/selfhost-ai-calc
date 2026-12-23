@@ -1,0 +1,177 @@
+{
+  "slug": "tooljet",
+  "title": "ToolJet Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "ToolJet/ToolJet",
+  "repo_url": "https://github.com/ToolJet/ToolJet",
+  "category": "Workflow Automation",
+  "updated_at": "2026-12-23",
+  "verified_version": "v4.0.17-lts",
+  "stars_snapshot": 41405,
+  "license": "AGPL-3.0",
+  "summary": "ToolJet CE is a Node.js 22 low-code platform whose source Compose stack runs frontend, server, and plugin processes with PostgreSQL, PostgREST, and Redis for persistence, internal database APIs, and BullMQ workflows. This guide pins v4.0.17-lts, sizes the CPU-only stack, and keeps private service ports off the host.",
+  "verdict_150w": "ToolJet’s source Compose stack is not a single lightweight Node process: it runs separate frontend, server, and plugin processes alongside PostgreSQL, Redis, and PostgREST. Treat 4 GB RAM and 2 vCPUs as the absolute floor for one builder and light workflow traffic; use 8 GB and 4 vCPUs when compiling assets, enabling several collaborators, or running scheduled jobs. Self-host when data-source credentials must remain inside your network, you need controlled release tags, or AGPL-compatible customization matters. Skip it for a throwaway admin panel, a team without PostgreSQL backup skills, or anyone expecting the source development stack to behave like a hardened production appliance. The main operational catch is coordinating application migrations and the internal ToolJet database while preserving encryption keys: losing LOCKBOX_MASTER_KEY or SECRET_KEY_BASE can make stored configuration unusable even after a perfect database restore. Add 2 GB swap only as an emergency cushion, not as RAM, and keep Redis and PostgreSQL unpublished. GPUs are unnecessary unless you deliberately add a separate local model server.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 0.75,
+    "base_vcpu": 2,
+    "base_disk_gb": 40,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 2.4,
+      "database_cache": 0.6,
+      "vector_index": 0.0,
+      "os_headroom": 1.0
+    },
+    "saas_cloud_equivalent_usd_mo": 25.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "version: \"3\"\n\nservices:\n  plugins:\n    build:\n      context: ./\n      dockerfile: ./docker/plugins.Dockerfile.dev\n    image: tooljet-plugins:development\n    platform: linux/x86_64\n    volumes:\n      - ./plugins:/app/plugins\n    command: npm run --prefix plugins start\n    restart: unless-stopped\n\n  client:\n    build:\n      context: ./\n      dockerfile: ./docker/client.Dockerfile.dev\n    image: tooljet-client:development\n    platform: linux/x86_64\n    volumes:\n      - ./frontend:/app/frontend:delegated\n      - ./packages:/app/packages\n      - ./plugins:/app/plugins\n      - /app/frontend/node_modules/\n    ports:\n      - \"127.0.0.1:8082:8082\"\n    environment:\n      WEBPACKER_DEV_SERVER_HOST: 0.0.0.0\n      NODE_ENV: development\n      SERVE_CLIENT: \"false\"\n    command: npm run --prefix frontend start\n    restart: unless-stopped\n\n  server:\n    build:\n      context: ./\n      dockerfile: ./docker/server.Dockerfile.dev\n    image: tooljet-server:development\n    platform: linux/x86_64\n    env_file:\n      - .env\n    depends_on:\n      postgres:\n        condition: service_healthy\n      redis:\n        condition: service_healthy\n      postgrest:\n        condition: service_started\n    volumes:\n      - ./server:/app/server:delegated\n      - ./packages:/app/packages\n      - ./plugins:/app/plugins\n      - /app/server/node_modules/\n      - ./.env:/app/.env\n    ports:\n      - \"127.0.0.1:3000:3000\"\n    environment:\n      SERVE_CLIENT: \"false\"\n      FORCE_COLOR: \"1\"\n      TOOLJET_EDITION: ${TOOLJET_EDITION:-ce}\n      REDIS_HOST: redis\n      REDIS_PORT: \"6379\"\n      PG_HOST: postgres\n      PGRST_HOST: postgrest\n      PGRST_SERVER_PORT: \"80\"\n      WORKER: ${WORKER:-true}\n    command: npm run --prefix server start:dev\n    restart: unless-stopped\n\n  redis:\n    image: redis:7-alpine\n    volumes:\n      - redis:/data\n    command: redis-server --appendonly yes\n    healthcheck:\n      test: [\"CMD\", \"redis-cli\", \"ping\"]\n      interval: 10s\n      timeout: 5s\n      retries: 5\n    restart: unless-stopped\n\n  postgrest:\n    image: postgrest/postgrest:v12.2.0\n    env_file:\n      - .env\n    environment:\n      PGRST_SERVER_PORT: \"80\"\n      PGRST_DB_URI: postgres://${PG_USER:-postgres}:${PG_PASS}@postgres:5432/${TOOLJET_DB:-tooljet_db}\n      PGRST_JWT_SECRET: ${PGRST_JWT_SECRET:?set PGRST_JWT_SECRET in .env}\n      PGRST_DB_PRE_CONFIG: postgrest.pre_config\n    depends_on:\n      postgres:\n        condition: service_healthy\n    restart: unless-stopped\n\n  postgres:\n    image: postgres:13\n    env_file:\n      - .env\n    environment:\n      POSTGRES_USER: ${PG_USER:-postgres}\n      POSTGRES_PASSWORD: ${PG_PASS:?set PG_PASS in .env}\n      POSTGRES_DB: ${PG_DB:-tooljet}\n    volumes:\n      - postgres:/var/lib/postgresql/data\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}\"]\n      interval: 10s\n      timeout: 5s\n      retries: 10\n    restart: always\n\nvolumes:\n  postgres:\n  redis:",
+    "default_port": 8082,
+    "container_service_name": "client",
+    "env_vars": [
+      {
+        "name": "TOOLJET_HOST",
+        "default": "https://tooljet.example.com",
+        "description": "Canonical external URL used for browser links, redirects, and credentialed CORS; must match the Caddy site name.",
+        "required": true
+      },
+      {
+        "name": "LOCKBOX_MASTER_KEY",
+        "default": "openssl rand -hex 32",
+        "description": "Sixty-four-character hexadecimal key protecting ToolJet secrets; preserve it with every database backup.",
+        "required": true
+      },
+      {
+        "name": "SECRET_KEY_BASE",
+        "default": "openssl rand -hex 64",
+        "description": "Application secret generated during provisioning; changing it can invalidate existing signed state and sessions.",
+        "required": true
+      },
+      {
+        "name": "PG_PASS",
+        "default": "openssl rand -hex 24",
+        "description": "Password shared by the PostgreSQL cluster, application connection settings, and the PostgREST database URI.",
+        "required": true
+      },
+      {
+        "name": "PG_DB",
+        "default": "tooljet",
+        "description": "Primary ToolJet application database created by the postgres:13 container on first initialization.",
+        "required": true
+      },
+      {
+        "name": "TOOLJET_DB",
+        "default": "tooljet_db",
+        "description": "Separate internal ToolJet Database used through PostgREST; keep it distinct from the primary application database.",
+        "required": true
+      },
+      {
+        "name": "PGRST_JWT_SECRET",
+        "default": "openssl rand -hex 32",
+        "description": "JWT verification secret shared by ToolJet server and PostgREST for internal database API authorization.",
+        "required": true
+      },
+      {
+        "name": "WORKER",
+        "default": "true",
+        "description": "Enables BullMQ job processing and schedule loading; disable co-located processing only when a separate worker is deployed.",
+        "required": true
+      },
+      {
+        "name": "REDIS_HOST",
+        "default": "redis",
+        "description": "Compose DNS name for Redis; using localhost inside the server container incorrectly points to that container itself.",
+        "required": true
+      }
+    ],
+    "reverse_proxy_caddyfile": "tooljet.example.com {\n  encode zstd gzip\n  reverse_proxy 127.0.0.1:8082\n}\n"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Check out the verified LTS source",
+      "description": "Use a 64-bit x86 host with Docker Engine and the Compose plugin installed. Clone the exact release tag so the development Dockerfiles, source mounts, and configuration contract cannot drift independently; save the supplied compose_yaml as compose.selfhost.yaml in the repository root.",
+      "commands": "git clone --depth 1 --branch v4.0.17-lts https://github.com/ToolJet/ToolJet.git\ncd ToolJet\ngit rev-parse --abbrev-ref HEAD\ngit describe --tags --exact-match\ncp .env.example .env\nchmod 600 .env"
+    },
+    {
+      "step_title": "2. Generate secrets and wire service discovery",
+      "description": "Replace the sample credentials before building anything. This standard-library Python script updates existing keys, appends the PostgREST connection URI required by its container, uses the same generated PostgreSQL password throughout, and avoids command-line secret exposure. Substitute your real DNS name in TOOLJET_HOST and in the Caddyfile.",
+      "commands": "python3 - <<'PY'\nfrom pathlib import Path\nimport secrets\n\np = Path('.env')\nlines = p.read_text().splitlines()\npg_pass = secrets.token_hex(24)\nvalues = {\n    'TOOLJET_HOST': 'https://tooljet.example.com',\n    'SERVER_HOST': '0.0.0.0',\n    'LOCKBOX_MASTER_KEY': secrets.token_hex(32),\n    'SECRET_KEY_BASE': secrets.token_hex(64),\n    'MFA_MASTER_SECRET': secrets.token_hex(32),\n    'PG_DB': 'tooljet',\n    'PG_USER': 'postgres',\n    'PG_HOST': 'postgres',\n    'PG_PASS': pg_pass,\n    'TOOLJET_DB': 'tooljet_db',\n    'TOOLJET_DB_USER': 'postgres',\n    'TOOLJET_DB_HOST': 'postgres',\n    'TOOLJET_DB_PASS': pg_pass,\n    'PGRST_HOST': 'postgrest',\n    'PGRST_JWT_SECRET': secrets.token_hex(32),\n    'PGRST_DB_PRE_CONFIG': 'postgrest.pre_config',\n    'PGRST_DB_URI': f'postgres://postgres:{pg_pass}@postgres:5432/tooljet_db',\n    'REDIS_HOST': 'redis',\n    'REDIS_PORT': '6379',\n    'WORKER': 'true',\n    'LOG_LEVEL': 'info',\n}\nseen = set()\nout = []\nfor line in lines:\n    if '=' in line and not line.lstrip().startswith('#'):\n        key = line.split('=', 1)[0]\n        if key in values:\n            line = f'{key}={values[key]}'\n            seen.add(key)\n    out.append(line)\nfor key, value in values.items():\n    if key not in seen:\n        out.append(f'{key}={value}')\np.write_text('\\n'.join(out) + '\\n')\nPY\nchmod 600 .env"
+    },
+    {
+      "step_title": "3. Build and start the complete stack",
+      "description": "Build from the pinned source, then start PostgreSQL, Redis, PostgREST, plugins, the ToolJet server, and the frontend. Initial dependency installation and Webpack compilation are the largest transient load; do not run concurrent builds on a 4 GB host. No database or Redis port is published to the host network.",
+      "commands": "docker compose --env-file .env -f compose.selfhost.yaml build\ndocker compose --env-file .env -f compose.selfhost.yaml up -d\ndocker compose --env-file .env -f compose.selfhost.yaml ps\ndocker compose --env-file .env -f compose.selfhost.yaml logs --tail=100 server client postgrest"
+    },
+    {
+      "step_title": "4. Verify listeners, initialization, and memory headroom",
+      "description": "Wait for frontend compilation and server migrations before declaring the installation healthy. The frontend must answer on loopback, PostgreSQL and Redis must pass their health checks, and every container must remain running across two checks. Investigate restart loops before putting Caddy in front of the service.",
+      "commands": "curl --fail --silent --show-error http://127.0.0.1:8082/ >/dev/null\ndocker compose --env-file .env -f compose.selfhost.yaml ps\ndocker stats --no-stream\nss -ltnp | grep -E ':(8082|3000|5432|6379)\\b'\nfree -m"
+    },
+    {
+      "step_title": "5. Enable HTTPS through Caddy",
+      "description": "Point the chosen DNS record at the host, save reverse_proxy_caddyfile as Caddyfile.tooljet, and install it after replacing the reserved example domain. Caddy automatically handles WebSocket upgrades used by collaborative editing; do not expose PostgreSQL, Redis, PostgREST, or the Node server through separate firewall rules.",
+      "commands": "sudo install -m 0644 Caddyfile.tooljet /etc/caddy/Caddyfile\nsudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy\ncurl --fail --silent --show-error --head https://tooljet.example.com"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "server or client exited with code 137, or Docker reports OOMKilled=true",
+      "cause": "The host or a container memory limit was exhausted, most often during simultaneous TypeScript and Webpack startup or under co-located BullMQ workflow load. Swap can delay the failure but cannot provide reliable execution headroom.",
+      "fix_commands": "docker inspect tooljet-server-1 --format '{{.State.OOMKilled}} {{.State.ExitCode}}'\nfree -m\nsudo dmesg -T | grep -i -E 'out of memory|killed process' | tail -n 20\ndocker compose --env-file .env -f compose.selfhost.yaml down\n# Move to at least 4 GB RAM, stop competing builds, then start one stack:\ndocker compose --env-file .env -f compose.selfhost.yaml up -d"
+    },
+    {
+      "error_signature": "connect ECONNREFUSED 127.0.0.1:5432 or password authentication failed for user postgres",
+      "cause": "PG_HOST was left as localhost, or PG_PASS changed after the PostgreSQL data volume had already initialized. Containerized localhost is wrong, and POSTGRES_PASSWORD only initializes a new cluster; it does not rotate an existing database password.",
+      "fix_commands": "sed -i 's/^PG_HOST=.*/PG_HOST=postgres/' .env\ndocker compose --env-file .env -f compose.selfhost.yaml exec postgres pg_isready -U postgres -d tooljet\ndocker compose --env-file .env -f compose.selfhost.yaml exec postgres psql -U postgres -d tooljet -c 'SELECT current_database(), current_user;'\ndocker compose --env-file .env -f compose.selfhost.yaml up -d --force-recreate server postgrest"
+    },
+    {
+      "error_signature": "PostgREST connection failed or FATAL: database tooljet_db does not exist",
+      "cause": "The internal ToolJet Database is separate from the primary application database. A missing tooljet_db database, an inconsistent PGRST_DB_URI, or a mismatched PGRST_JWT_SECRET prevents internal table APIs from working even when the main UI starts.",
+      "fix_commands": "docker compose --env-file .env -f compose.selfhost.yaml exec postgres psql -U postgres -d postgres -tc \"SELECT 1 FROM pg_database WHERE datname='tooljet_db'\" | grep -q 1 || docker compose --env-file .env -f compose.selfhost.yaml exec postgres psql -U postgres -d postgres -c 'CREATE DATABASE tooljet_db'\ndocker compose --env-file .env -f compose.selfhost.yaml exec postgrest printenv PGRST_DB_URI PGRST_SERVER_PORT\ndocker compose --env-file .env -f compose.selfhost.yaml restart postgrest server"
+    },
+    {
+      "error_signature": "Redis ECONNREFUSED 127.0.0.1:6379 or BullMQ jobs remain waiting",
+      "cause": "REDIS_HOST must be the Compose service name redis, not localhost. If name resolution is correct, inspect Redis persistence and confirm WORKER=true; a running web process alone does not guarantee that schedule loading and job consumption are enabled.",
+      "fix_commands": "sed -i -e 's/^REDIS_HOST=.*/REDIS_HOST=redis/' -e 's/^WORKER=.*/WORKER=true/' .env\ndocker compose --env-file .env -f compose.selfhost.yaml exec redis redis-cli ping\ndocker compose --env-file .env -f compose.selfhost.yaml exec redis redis-cli info persistence\ndocker compose --env-file .env -f compose.selfhost.yaml up -d --force-recreate server"
+    },
+    {
+      "error_signature": "502 Bad Gateway from Caddy while port 8082 has no response",
+      "cause": "The frontend is still compiling, has crashed, or is bound to a different host port. A successful Caddy certificate handshake does not prove that its upstream is available; always test the loopback upstream before changing proxy configuration.",
+      "fix_commands": "curl --show-error --include http://127.0.0.1:8082/\ndocker compose --env-file .env -f compose.selfhost.yaml logs --tail=150 client\nss -ltnp | grep ':8082\\b'\ndocker compose --env-file .env -f compose.selfhost.yaml restart client\nsudo caddy reload --config /etc/caddy/Caddyfile"
+    }
+  ],
+  "architecture_notes": "The supplied source stack has six services but three distinct Node.js workloads: the Webpack frontend, ToolJet server, and plugin runtime. The 4 GB budget allocates 2.4 GB to those processes, 0.6 GB to PostgreSQL, Redis, and PostgREST, zero to a vector index because none is present, and 1 GB to the kernel, page cache, and operational headroom. The frontend can consume roughly 0.8–1.3 GB during compilation, while the server and plugins commonly occupy another 1.0–1.6 GB combined. These are sizing allowances, not hard cgroup limits; measured usage varies with installed plugins and application complexity.\n\nRuntime bottlenecks are usually CPU and heap pressure rather than model inference. Query execution, JSON transformation, collaborative editing, and application rendering share the Node.js event loops. With WORKER=true, BullMQ schedule loading and workflow execution share the server lifecycle, so a burst of scheduled jobs competes with interactive requests. Start with one worker and measure queue latency before adding concurrency. Redis append-only files grow with queued job activity, and the optional query-response cache shares Redis with background jobs; raising its default aggregate budget on a small host can evict useful headroom and amplify memory pressure.\n\nPostgreSQL stores both application state and the internal ToolJet Database, while PostgREST exposes the latter through authenticated internal APIs. The named PostgreSQL volume is the critical data artifact. Redis AOF improves queue recovery but is not a substitute for database backups, and neither volume protects encrypted values if LOCKBOX_MASTER_KEY is lost. Back up .env secrets separately with restricted permissions.\n\nThe sharpest OOM pitfall is treating the idle footprint as the build footprint. Webpack and TypeScript compilation can push a 4 GB host into reclaim and kill a Node process, especially during concurrent image builds. Leave at least 1 GB free outside container working sets, avoid unbounded result sets from connected data sources, and alert on restart loops. Use 8 GB for several builders or frequent source rebuilds; scale workers horizontally only after PostgreSQL connections and Redis queue depth are monitored.",
+  "faqs": [
+    {
+      "question": "Does ToolJet itself need a GPU or a local vector database?",
+      "answer": "No. The verified stack contains Node.js, PostgreSQL, Redis, and PostgREST, with no inference runtime or vector store. ToolJet AI and MCP clients can use externally hosted models, so the application remains CPU-only. The VRAM tiers are generic capacity references for a separate local model server, not memory to reserve inside these containers. If you add Ollama or another inference service, size its RAM, VRAM, disk, and request queue independently."
+    },
+    {
+      "question": "Why is the practical RAM floor higher than a single Node.js application?",
+      "answer": "This template deliberately follows the repository’s source Compose topology rather than collapsing it into one container. Frontend compilation, the server, plugin loading, PostgreSQL caching, Redis persistence, and PostgREST each carry separate overhead. Two gigabytes may boot an unusually quiet installation but leaves unsafe headroom for compilation and workflow bursts. Four gigabytes is the floor for light use; eight gigabytes is the safer starting point for several builders or frequent rebuilds."
+    },
+    {
+      "question": "What must be included in a restorable ToolJet backup?",
+      "answer": "Back up both the primary application database and tooljet_db, ideally with a consistent PostgreSQL dump such as pg_dumpall, and retain the named volume as a separate recovery option. Include .env, LOCKBOX_MASTER_KEY, SECRET_KEY_BASE, PGRST_JWT_SECRET, and database credentials in an encrypted secret store. Redis AOF and any external object storage used by connected apps need their own policies. Test restoration on the same release tag before upgrading."
+    },
+    {
+      "question": "How should I upgrade without silently changing the application contract?",
+      "answer": "Take and verify a backup first, then fetch and check out a specific new LTS tag rather than rebuilding an unpinned branch. Review that release’s migration notes, rebuild the three source images, recreate the stack, and watch server and PostgREST logs through migration completion. Keep the previous images and database dump until application editing, authentication, data-source queries, and scheduled workflows pass a smoke test. Never discard encryption keys during rollback."
+    },
+    {
+      "question": "Is the source development Compose stack suitable for every production deployment?",
+      "answer": "No. It is valuable because every image and build context is traceable to the checked-out repository, but Webpack development serving and bind-mounted source trees add memory, CPU, and operational overhead. Use it for controlled evaluation or small internal installations where source-level inspection matters. Larger internet-facing deployments should use ToolJet’s versioned production release artifacts and deployment documentation, while retaining the same loopback exposure, backup, secret-management, and migration discipline."
+    },
+    {
+      "question": "How do I size workflow concurrency and Redis safely?",
+      "answer": "Begin with one co-located worker, then observe event-loop delay, job wait time, Redis used_memory, and PostgreSQL connections while replaying realistic schedules. More workers multiply Node heap and outbound database connections; they do not fix a slow downstream API. Bound external query results and retries, keep the query cache within its configured budget, and alert on sustained backlog growth. Move processing to dedicated workers only after measuring contention, and preserve Redis AOF for cleaner queue recovery."
+    }
+  ]
+}
