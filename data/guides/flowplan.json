@@ -1,0 +1,153 @@
+{
+  "slug": "flowplan",
+  "title": "Flowplan Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "yannicschuller/flowplan",
+  "repo_url": "https://github.com/yannicschuller/flowplan",
+  "category": "Workflow Automation",
+  "updated_at": "2026-12-23",
+  "verified_version": "v0.16.0",
+  "stars_snapshot": 410,
+  "license": "AGPL-3.0-only",
+  "summary": "Flowplan v0.16.0 is an AGPL-licensed TypeScript and Next.js workspace combining documents, databases, whiteboards, projects, chat, and calls behind one Node.js service. The default deployment persists to SQLite in /app/data and needs no external database or GPU; PostgreSQL clustering, Ollama, Whisper, Coturn, and LiveKit are optional scaling or media paths rather than baseline dependencies.",
+  "verdict_150w": "Self-host Flowplan when data residency, portable Markdown and ZIP exports, and a single SQLite-backed service outweigh the cost of operating backups, HTTPS, upgrades, and recovery tests. For a small production team, start at 4 GB RAM, 2 vCPUs, and 25 GB NVMe; 2 GB is a trial tier, not safe headroom for imports, Typst PDF exports, Sharp image work, and concurrent editing. Keep exactly one application replica on SQLite, budget about 0.6 GB per ten active users, and size uploads, recordings, PostgreSQL, and Ollama separately. Choose managed hosting when you cannot maintain a persistent volume, test restores, or respond to incidents. The main trade-off is spiky in-process work rather than steady CPU load: batch jobs and native exports can create latency or trigger an OOM kill while optional models demand their own RAM or VRAM. Multi-region availability and hands-off scaling are reasons not to choose this baseline.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 0.6,
+    "base_vcpu": 2,
+    "base_disk_gb": 25,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 1.9,
+      "database_cache": 0.45,
+      "vector_index": 0.35,
+      "os_headroom": 1.3
+    },
+    "saas_cloud_equivalent_usd_mo": 29.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  flowplan:\n    image: ghcr.io/yannicschuller/flowplan:${FLOWPLAN_VERSION:-v0.16.0}\n    build: .\n    pull_policy: missing\n    env_file: .env\n    environment:\n      FLOWPLAN_DATA_DIR: /app/data\n      FLOWPLAN_INSTALL_METHOD: ${FLOWPLAN_INSTALL_METHOD:-docker-compose}\n    ports:\n      - \"127.0.0.1:3000:3000\"\n    volumes:\n      - flowplan-data:/app/data\n      - call-recordings:/app/call-recordings\n    restart: unless-stopped\n    healthcheck:\n      test: [\"CMD\", \"node\", \"-e\", \"fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"]\n      interval: 30s\n      timeout: 5s\n      start_period: 20s\n      retries: 3\n\n  ollama:\n    image: ollama/ollama:latest\n    profiles: [\"ai\"]\n    volumes:\n      - ollama-models:/root/.ollama\n    restart: unless-stopped\n\nvolumes:\n  flowplan-data:\n  call-recordings:\n  ollama-models:\n",
+    "default_port": 3000,
+    "container_service_name": "flowplan",
+    "env_vars": [
+      {
+        "name": "APP_URL",
+        "default": "https://flowplan.example.com",
+        "description": "Exact public scheme and hostname used by browsers; required for correct sign-in redirects, cookies, passkeys, and generated links.",
+        "required": true
+      },
+      {
+        "name": "FLOWPLAN_SETUP_TOKEN",
+        "default": "",
+        "description": "Optional for an isolated local trial, but strongly recommended before untrusted users can reach the instance; generate with openssl rand -hex 24 so initial administrator registration and restore require the token.",
+        "required": false
+      },
+      {
+        "name": "FLOWPLAN_VERSION",
+        "default": "v0.16.0",
+        "description": "Optional GHCR tag override; this template falls back to the verified v0.16.0 release, while explicit .env pinning supports repeatable deployments and controlled upgrades.",
+        "required": false
+      },
+      {
+        "name": "FLOWPLAN_AI",
+        "default": "off",
+        "description": "Application AI switch; leave disabled unless an AI provider has deliberately been configured.",
+        "required": false
+      },
+      {
+        "name": "OLLAMA_URL",
+        "default": "http://ollama:11434",
+        "description": "Internal Ollama endpoint used only with the ai Compose profile; Ollama has no authentication and must not be published.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "flowplan.example.com {\n  encode zstd gzip\n  reverse_proxy 127.0.0.1:3000\n}\n"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Provision the host and pin the release",
+      "description": "Use a 2-vCPU x86_64 or ARM64 host with 4 GB RAM and at least 25 GB NVMe storage, Docker Engine, and Compose v2. Point the DNS record at the host before TLS issuance, then check out the verified release rather than tracking the moving main branch.",
+      "commands": "git clone https://github.com/yannicschuller/flowplan.git\ncd flowplan\ngit checkout v0.16.0\ncp .env.example .env\nchmod 600 .env\ndocker version\ndocker compose version"
+    },
+    {
+      "step_title": "2. Set the public URL and bootstrap token",
+      "description": "Replace the reserved example domain with the real DNS name in both this command and the Caddyfile. Generate the setup token before starting a reachable instance; without it, the first visitor can become administrator. Save the printed bootstrap URL in a protected location.",
+      "commands": "SETUP_TOKEN=\"$(openssl rand -hex 24)\"\nsed -i 's|^APP_URL=.*|APP_URL=https://flowplan.example.com|' .env\nsed -i \"s|^# FLOWPLAN_SETUP_TOKEN=.*|FLOWPLAN_SETUP_TOKEN=${SETUP_TOKEN}|\" .env\nprintf '\\nFLOWPLAN_VERSION=v0.16.0\\n' >> .env\nprintf 'Bootstrap URL: https://flowplan.example.com/register?setup=%s\\n' \"$SETUP_TOKEN\""
+    },
+    {
+      "step_title": "3. Pull and start only the baseline service",
+      "description": "Use the prebuilt GHCR image to avoid a memory-heavy Next.js source build on the production host. The ai profile remains inactive, and the baseline starts one SQLite-backed application container with its HTTP port bound only to loopback.",
+      "commands": "docker compose pull flowplan\ndocker compose up -d --no-build flowplan\ndocker compose ps\ncurl --fail --retry 12 --retry-connrefused --retry-delay 5 http://127.0.0.1:3000/api/health\ndocker stats --no-stream"
+    },
+    {
+      "step_title": "4. Terminate TLS and finish administrator setup",
+      "description": "After installing Caddy, apply the matching virtual host and keep host firewall exposure limited to the proxy and required optional media ports. Caddy forwards normal HTTP and WebSocket traffic to the same upstream. Open the saved bootstrap URL once to create the administrator account.",
+      "commands": "sudo tee /etc/caddy/Caddyfile >/dev/null <<'EOF'\nflowplan.example.com {\n  encode zstd gzip\n  reverse_proxy 127.0.0.1:3000\n}\nEOF\nsudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy\ncurl --fail https://flowplan.example.com/api/health"
+    },
+    {
+      "step_title": "5. Create an initial consistent recovery point",
+      "description": "For a manual volume archive, stop the single writer so SQLite and uploaded files represent one point in time. The volume name below follows from cloning into the flowplan directory. For continuous protection, configure Flowplan's documented S3 and Litestream integration and protect its encryption key separately.",
+      "commands": "mkdir -p backups\ndocker compose stop flowplan\ndocker run --rm -v flowplan_flowplan-data:/data:ro -v \"$PWD/backups\":/backup alpine sh -c 'tar czf /backup/flowplan-data-$(date +%Y%m%d%H%M%S).tgz -C /data .'\ndocker compose start flowplan\ndocker compose ps"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "flowplan exited with code 137 or State.OOMKilled=true",
+      "cause": "The host or container memory limit was exhausted during an import, PDF export, image transformation, collaborative burst, or optional AI workload. Restarting without removing the memory pressure only repeats the crash.",
+      "fix_commands": "docker inspect \"$(docker compose ps -q flowplan)\" --format 'OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}}'\nfree -m\ndocker stats --no-stream\n# Stop competing batch jobs and raise the host to at least 4 GB RAM, then recreate:\ndocker compose up -d --force-recreate flowplan"
+    },
+    {
+      "error_signature": "The npm run build or Next.js build step is killed with exit code 137",
+      "cause": "A local source build exceeded builder RAM. The upstream Dockerfile specifically records a fresh-runner build failure after Next.js cache writes; runtime sizing does not guarantee enough compilation headroom.",
+      "fix_commands": "# Use the verified prebuilt image instead of compiling on the production VPS:\ndocker compose pull flowplan\ndocker compose up -d --no-build --force-recreate flowplan\ndocker compose logs --tail=100 flowplan"
+    },
+    {
+      "error_signature": "502 Bad Gateway from Caddy, while the container port should be 3000",
+      "cause": "Caddy is pointing at the wrong upstream, the application is not healthy, or the loopback listener is absent. The expected request path is Caddy on 443 to 127.0.0.1:3000 inside the host network namespace.",
+      "fix_commands": "ss -ltnp | grep ':3000'\ncurl -v http://127.0.0.1:3000/api/health\ndocker compose ps -a\ndocker compose logs --tail=200 flowplan\ndocker compose up -d --no-build --force-recreate flowplan\ncurl --fail --retry 12 --retry-connrefused --retry-delay 5 http://127.0.0.1:3000/api/health\nsudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy\ncurl --fail https://flowplan.example.com/api/health"
+    },
+    {
+      "error_signature": "Ollama requests fail with fetch failed or ECONNREFUSED at http://ollama:11434",
+      "cause": "FLOWPLAN_AI and OLLAMA_URL are configured, but the ai profile is stopped or no model has been pulled. The baseline docker compose up command intentionally does not start profiled services.",
+      "fix_commands": "docker compose --profile ai up -d ollama\ndocker compose exec ollama ollama pull llama3.1\ndocker compose exec ollama ollama list\ndocker compose exec flowplan node -e \"fetch(process.env.OLLAMA_URL + '/api/tags').then(async r=>{console.log(r.status,await r.text());process.exit(r.ok?0:1)}).catch(e=>{console.error(e);process.exit(1)})\"\n# Recreate rather than restart if FLOWPLAN_AI or OLLAMA_URL changed in .env:\ndocker compose up -d --no-build --force-recreate flowplan\ndocker compose logs --tail=100 ollama"
+    },
+    {
+      "error_signature": "EACCES: permission denied while creating or writing beneath /app/data",
+      "cause": "A host bind mount has an owner incompatible with the container user. Flowplan supports PUID and PGID for this case; the application itself does not need to run as root.",
+      "fix_commands": "PUID=\"$(id -u)\"; PGID=\"$(id -g)\"\nsed -i '/^PUID=/d;/^PGID=/d' .env\nprintf 'PUID=%s\\nPGID=%s\\n' \"$PUID\" \"$PGID\" >> .env\ndocker compose up -d --force-recreate flowplan\ndocker compose logs --tail=80 flowplan"
+    }
+  ],
+  "architecture_notes": "The 4 GB baseline is a conservative planning envelope, not an upstream-published minimum or a claim that idle RSS is 4 GB. The 2-vCPU and 25 GB NVMe allocations are starting points for a small team, not certified limits; disk must cover the OS, image layers, database, uploads, exports, and recording growth. Allocate 1.9 GB to the standalone Next.js and Node 26 application plus native document work, 0.45 GB to SQLite page cache and query buffers, 0.35 GB to transient indexing working sets rather than a separate vector database, and 1.3 GB to the kernel, Docker, and transient page cache. This sums to 4 GB. PostgreSQL, when selected for a larger deployment, is a separate service and needs its own memory and storage budget; no Redis container is required by the supplied baseline. Ollama model weights and key-value caches are also outside these numbers.\n\nThe default persistence boundary is /app/data in flowplan-data, with call recordings separated in call-recordings. A consistent backup must include the SQLite database and uploaded files together; copying files from a running volume can capture different points in time. Prefer the documented S3 and Litestream path for continuous database backup, or stop the single app instance for a volume snapshot. Preserve .env and FLOWPLAN_ENCRYPTION_KEY separately, and test restoration rather than only archive creation.\n\nThere is no independently scalable Redis or Celery worker tier in the default Compose stack. Large imports, search maintenance, Sharp image transformations, and Typst PDF generation therefore consume the same CPU, heap, and I/O budget as interactive requests. Concurrent editors add retained document and session state plus network traffic, while recordings add sustained disk writes. Limit batch concurrency, schedule imports outside collaborative peaks, and watch container RSS rather than treating a two-vCPU allocation as a memory control.\n\nDo not raise Node's old-space heap to the full cgroup limit: native buffers, SQLite, child processes, and kernel cache also need room. Exit 137 requires checking OOMKilled and kernel logs before restarting. Finally, prefer GHCR's prebuilt image on small hosts; the Dockerfile records a fresh-runner Next.js build being killed after cache writes exceeded runner memory. Source builds belong on a larger builder, not the production 4 GB node.\n\nConcrete failures separate by layer. A passing /api/health check proves only local Node reachability: an APP_URL with the wrong scheme, host, or a trailing slash can still break passkeys, cookies, redirects, and shared links. A 502 instead points to the proxy-to-container path. Docker publishes 127.0.0.1:3000 on the host, so Caddy inside another container or network namespace cannot use that same loopback address; a host port collision also prevents startup. ENOSPC or SQLITE_FULL indicates that the data filesystem, not merely the Docker logging partition, needs capacity and retention work. Multiple SQLite writers create lock contention and unsupported recovery risk rather than extra capacity. With AI enabled, a stopped ai profile causes connection refusal to ollama:11434, whereas a missing model can leave the TCP health check healthy while generation fails.\n\nRecovery failures are similarly distinct. Restoring only the database against a newer file set can produce missing or orphaned uploads; restoring files without their matching database loses metadata consistency. Replacing FLOWPLAN_ENCRYPTION_KEY makes data encrypted under the previous key unreadable. After an upgrade, a green health check does not establish rollback safety: record the previous image tag, preserve the pre-upgrade recovery point, and rehearse restoration into an isolated instance before deleting old backups.",
+  "faqs": [
+    {
+      "question": "Does Flowplan need PostgreSQL, Redis, a vector database, or a GPU by default?",
+      "answer": "No. The documented baseline is one application container with SQLite and no external search service. PostgreSQL and multiple instances are an optional path for larger teams, while Ollama is a profiled optional service; Redis does not appear in the supplied baseline Compose stack. The small vector_index allocation is working-set headroom, not a hidden vector-database container. External PostgreSQL and Ollama must receive separate resource budgets when enabled."
+    },
+    {
+      "question": "Can I run two Flowplan replicas behind a load balancer for high availability?",
+      "answer": "Not with the default SQLite deployment: upstream explicitly says to run exactly one instance. Do not attach two writers to the same SQLite volume and assume sticky sessions will make it safe. For larger teams, evaluate Flowplan's documented PostgreSQL and cluster architecture as a distinct deployment, including database backups, failover, and shared file consistency. A volume snapshot provides recovery, not high availability."
+    },
+    {
+      "question": "What is the safest backup and upgrade procedure?",
+      "answer": "Use the documented S3 and Litestream integration for continuous database backup, or stop the single application before archiving flowplan-data so the database and files are consistent. Include call-recordings when used, and store .env plus FLOWPLAN_ENCRYPTION_KEY separately with equivalent access controls. Before an upgrade, make a restore-tested snapshot, pin the new release tag, pull it, recreate the container, and verify /api/health. Regularly restore into an isolated instance to prove the archive is usable."
+    },
+    {
+      "question": "How should optional Ollama RAM and GPU capacity be sized?",
+      "answer": "Treat model capacity as additive to Flowplan's 4 GB application baseline. Approximate Q4 VRAM tiers are 6 GB for 7B, 10 GB for 14B, 22 GB for 32B, and 44 GB for 70B, before long-context and concurrency growth. CPU inference can avoid a GPU but still consumes model weights, key-value cache, system RAM, and CPU time; a 4 GB host is not a sensible combined app-and-model node. Ollama has no authentication, so keep port 11434 unpublished and use only the internal Docker network."
+    },
+    {
+      "question": "Why can health checks pass while sign-in redirects, passkeys, or shared links fail?",
+      "answer": "The health endpoint only proves that the Node.js service answers locally. APP_URL controls browser-facing redirects, cookies, passkeys, and generated links, so it must exactly match the public scheme, hostname, and optional port without a trailing slash. Set it to the Caddy HTTPS origin, recreate Flowplan after changing it, and confirm DNS reaches Caddy. Configure FLOWPLAN_SETUP_TOKEN before initial exposure so the first external visitor cannot claim administrator setup."
+    },
+    {
+      "question": "What does the 29 USD monthly cloud-equivalent figure represent?",
+      "answer": "It is a planning benchmark for comparing a small managed team workspace with self-hosting, not a verified quotation for Flowplan's hosted service. The estimate excludes usage-based LLM tokens, storage overages, call egress, backup retention, and operator labor. Purchasing decisions should substitute the hosted offering's current seat pricing and the team's actual storage and support requirements rather than treating this calculator field as a vendor price."
+    }
+  ]
+}
