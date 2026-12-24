@@ -48,16 +48,16 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 - [aide vs dify](https://super-cz.github.io/selfhost-ai-calc/comparisons/aide-vs-dify/) — RAM, GPU & TCO Matrix
 - [aide vs nanobot](https://super-cz.github.io/selfhost-ai-calc/comparisons/aide-vs-nanobot/) — RAM, GPU & TCO Matrix
 
-## Latest Daily LLM API Benchmark Snapshot (`2026-12-23`)
+## Latest Daily LLM API Benchmark Snapshot (`2026-12-24`)
 
 | Model ID | Input / 1M Tokens | Output / 1M Tokens | Context Window |
 | :--- | ---: | ---: | ---: |
 | `mistralai/mistral-nemo` | $0.029 | $0.030 | 131,072 |
-| `google/gemma-3-4b-it` | $0.040 | $0.050 | 131,072 |
+| `deepseek/deepseek-v4.1-flash-1214` | $0.020 | $0.100 | 1,048,576 |
 | `openai/gpt-oss-20b:batch` | $0.024 | $0.112 | 131,072 |
 | `qwen/qwen4-35b-a3b` | $0.020 | $0.150 | 1,048,576 |
 | `google/gemma-4-26b-a4b-it:tee` | $0.032 | $0.117 | 262,144 |
-| `deepseek/deepseek-v4.1-flash-1214:batch` | $0.031 | $0.121 | 1,048,576 |
+| `qwen/qwen3.7-flash` | $0.030 | $0.130 | 1,000,000 |
 
 ---
 
