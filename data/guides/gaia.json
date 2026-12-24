@@ -1,0 +1,163 @@
+{
+  "slug": "gaia",
+  "title": "GAIA Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "theexperiencecompany/gaia",
+  "repo_url": "https://github.com/theexperiencecompany/gaia",
+  "category": "Workflow Automation",
+  "updated_at": "2026-12-24",
+  "verified_version": "desktop-v0.10.0",
+  "stars_snapshot": 341,
+  "license": "Noncommercial (personal/non-profit; enterprise license for business use)",
+  "summary": "GAIA is a proactive personal AI assistant and workflow automation platform with a FastAPI backend, Next.js web UI, PostgreSQL/pgvector, MongoDB, Redis-backed ARQ jobs, and RabbitMQ integrations. Its official self-host stack uses published multi-architecture images, persists workspaces, files, and model caches, and supports hosted model keys or a local Ollama endpoint.",
+  "verdict_150w": "GAIA’s documented 8 GB RAM floor is credible, not conservative marketing: the self-host stack runs FastAPI, Next.js, PostgreSQL with pgvector, MongoDB, Redis-backed ARQ work, RabbitMQ, migrations, and local model caches. Use 8 GB RAM, 4 vCPU, and 60 GB NVMe for one person or a small private deployment with hosted model APIs; 4 GB is unsuitable, and 16 GB is the practical starting point when a 7B local model shares the host. Self-host if inbox, calendar, conversation, and workspace data residency justify operating several stateful services, and if the noncommercial license fits your use. Choose GAIA Cloud when you do not want to own upgrades, backups, OAuth setup, and queue recovery. The primary operational catch is state coordination: database migrations gate API startup, first-boot model loading can delay health checks, and Redis or workspace loss can disrupt scheduled work and user files. Keep published ports on loopback, test restores, and budget model API usage separately.",
+  "hardware_profile": {
+    "base_ram_gb": 8.0,
+    "per_10_users_ram_gb": 1.5,
+    "base_vcpu": 4,
+    "base_disk_gb": 60,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 4.2,
+      "database_cache": 1.6,
+      "vector_index": 0.7,
+      "os_headroom": 1.5
+    },
+    "saas_cloud_equivalent_usd_mo": 0.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "name: gaia-selfhost\n\n# Derived from packages/cli/selfhost/docker-compose.selfhost.yml at desktop-v0.10.0.\n# This variant uses a host Caddy instance and publishes only loopback ports.\nx-default-logging: &default_logging\n  driver: json-file\n  options:\n    max-size: \"10m\"\n    max-file: \"3\"\n\nx-backend-env-files: &backend_env_files\n  - path: .env\n    required: false\n\nx-backend-environment: &backend_environment\n  PYTHONUNBUFFERED: 1\n  FORCE_COLOR: 1\n  PYTHONPATH: /app/apps/api\n  JUICEFS_HOST_MOUNT_PATH: /mnt/jfs\n  MEMORY_MODEL_CACHE_DIR: /models\n  LOOPBACK_HOST_ALIAS: host.docker.internal\n  INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}\n  FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}\n  WEB_INTERNAL_URL: http://gaia-web:3000\n  POSTGRES_URL: \"postgresql://postgres:${POSTGRES_PASSWORD:-postgres}@postgres:5432/langgraph\"\n  REDIS_URL: redis://redis:6379/0\n  MONGO_DB: mongodb://mongo:27017/\n  RABBITMQ_URL: amqp://guest:guest@rabbitmq:5672/\n\nservices:\n  postgres:\n    image: ${GAIA_POSTGRES_IMAGE:-ghcr.io/theexperiencecompany/gaia-postgres}:${GAIA_VERSION:-latest}\n    logging: *default_logging\n    environment:\n      POSTGRES_USER: postgres\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}\n      POSTGRES_DB: langgraph\n    volumes:\n      - pgdata:/var/lib/postgresql\n    restart: on-failure\n    healthcheck:\n      test: [\"CMD\", \"pg_isready\", \"-U\", \"postgres\"]\n      interval: 10s\n      timeout: 10s\n      retries: 5\n    networks:\n      - gaia_network\n\n  redis:\n    image: redis:8-alpine\n    logging: *default_logging\n    command: [\"redis-server\", \"--appendonly\", \"yes\"]\n    volumes:\n      - redis_data:/data\n    restart: on-failure\n    healthcheck:\n      test: [\"CMD\", \"redis-cli\", \"ping\"]\n      interval: 10s\n      timeout: 10s\n      retries: 5\n    networks:\n      - gaia_network\n\n  mongo:\n    image: mongo:8.3.13\n    logging: *default_logging\n    environment:\n      GLIBC_TUNABLES: glibc.pthread.rseq=0\n    security_opt:\n      - seccomp:./seccomp-mongo.json\n    volumes:\n      - mongo_data:/data/db\n    restart: on-failure\n    healthcheck:\n      test: [\"CMD\", \"bash\", \"-c\", \"echo > /dev/tcp/127.0.0.1/27017\"]\n      interval: 30s\n      timeout: 5s\n      retries: 5\n      start_period: 60s\n      start_interval: 2s\n    networks:\n      - gaia_network\n\n  rabbitmq:\n    image: rabbitmq:4.1.8-management\n    logging: *default_logging\n    volumes:\n      - rabbitmq_data:/var/lib/rabbitmq\n    restart: always\n    healthcheck:\n      test: [\"CMD\", \"bash\", \"-c\", \"echo > /dev/tcp/127.0.0.1/5672\"]\n      interval: 30s\n      timeout: 5s\n      retries: 5\n      start_period: 60s\n      start_interval: 2s\n    networks:\n      - gaia_network\n\n  gaia-migrate:\n    image: ${GAIA_API_IMAGE:-ghcr.io/theexperiencecompany/gaia}:${GAIA_VERSION:-latest}\n    logging: *default_logging\n    env_file: *backend_env_files\n    environment: *backend_environment\n    command: [\"python\", \"-m\", \"scripts.migrate_conversations\"]\n    restart: \"no\"\n    depends_on:\n      mongo:\n        condition: service_healthy\n    networks:\n      - gaia_network\n\n  migrate:\n    image: ${GAIA_API_IMAGE:-ghcr.io/theexperiencecompany/gaia}:${GAIA_VERSION:-latest}\n    logging: *default_logging\n    env_file: *backend_env_files\n    environment:\n      <<: *backend_environment\n      GAIA_SERVICE_NAME: migrate\n    command: [\"python\", \"-m\", \"scripts.post_deploy\", \"--apply\"]\n    restart: \"no\"\n    volumes:\n      - workspace:/mnt/jfs\n      - files:/var/lib/gaia/files\n    depends_on: &datastore_dependencies\n      postgres:\n        condition: service_healthy\n      redis:\n        condition: service_healthy\n      mongo:\n        condition: service_healthy\n      rabbitmq:\n        condition: service_healthy\n    networks:\n      - gaia_network\n\n  gaia-backend:\n    image: ${GAIA_API_IMAGE:-ghcr.io/theexperiencecompany/gaia}:${GAIA_VERSION:-latest}\n    logging: *default_logging\n    env_file: *backend_env_files\n    environment: *backend_environment\n    expose:\n      - \"8000\"\n    ports:\n      - \"127.0.0.1:${API_HOST_PORT:-8000}:8000\"\n    extra_hosts:\n      - \"host.docker.internal:host-gateway\"\n    volumes:\n      - models_cache:/models\n      - workspace:/mnt/jfs\n      - files:/var/lib/gaia/files\n    restart: on-failure\n    depends_on:\n      <<: *datastore_dependencies\n      migrate:\n        condition: service_completed_successfully\n      gaia-migrate:\n        condition: service_completed_successfully\n    networks:\n      - gaia_network\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://localhost:8000/health\"]\n      interval: 30s\n      timeout: 10s\n      retries: 5\n      start_period: 10m\n      start_interval: 5s\n\n  gaia-web:\n    image: ${GAIA_WEB_IMAGE:-ghcr.io/theexperiencecompany/gaia-web}:${GAIA_VERSION:-latest}\n    logging: *default_logging\n    environment:\n      API_BASE_URL_INTERNAL: http://gaia-backend:8000/api/v1/\n      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}\n    expose:\n      - \"3000\"\n    ports:\n      - \"127.0.0.1:${WEB_HOST_PORT:-3000}:3000\"\n    restart: on-failure\n    depends_on:\n      gaia-backend:\n        condition: service_healthy\n    networks:\n      - gaia_network\n    healthcheck:\n      test: [\"CMD\", \"wget\", \"-q\", \"--spider\", \"http://127.0.0.1:3000\"]\n      interval: 30s\n      timeout: 10s\n      retries: 5\n\nvolumes:\n  pgdata:\n  redis_data:\n  mongo_data:\n  rabbitmq_data:\n  models_cache:\n  workspace:\n    name: gaia-selfhost_workspace\n  files:\n    name: gaia-selfhost_files\n\nnetworks:\n  gaia_network:\n    driver: bridge\n",
+    "default_port": 3000,
+    "container_service_name": "gaia-backend",
+    "env_vars": [
+      {
+        "name": "GAIA_VERSION",
+        "default": "latest",
+        "description": "Shared image tag for the API, web, migration, and custom PostgreSQL images; retain the official latest default or select a verified server-image tag.",
+        "required": false
+      },
+      {
+        "name": "INTERNAL_API_TOKEN",
+        "default": "",
+        "description": "Shared secret between gaia-backend and gaia-web; the deployment step generates 32 random bytes as hexadecimal instead of using the empty upstream fallback.",
+        "required": true
+      },
+      {
+        "name": "POSTGRES_PASSWORD",
+        "default": "postgres",
+        "description": "PostgreSQL password interpolated into both the database and POSTGRES_URL; use random hexadecimal and rotate the existing database role when changing it after initialization.",
+        "required": true
+      },
+      {
+        "name": "FRONTEND_URL",
+        "default": "http://localhost:3000",
+        "description": "Public web origin used for post-login, OAuth, and notification links; set the final HTTPS domain before exposing the service.",
+        "required": true
+      },
+      {
+        "name": "API_HOST_PORT",
+        "default": "8000",
+        "description": "Loopback-only host port forwarded to the FastAPI container on port 8000 for Caddy API and readiness routes.",
+        "required": false
+      },
+      {
+        "name": "WEB_HOST_PORT",
+        "default": "3000",
+        "description": "Loopback-only host port forwarded to the Next.js container on port 3000; Caddy sends all non-API traffic here.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "gaia.example.com {\n  encode zstd gzip\n\n  handle /health/ready {\n    reverse_proxy 127.0.0.1:8000\n  }\n\n  handle /api/v1/* {\n    reverse_proxy 127.0.0.1:8000 {\n      flush_interval -1\n    }\n  }\n\n  handle {\n    reverse_proxy 127.0.0.1:3000\n  }\n}\n"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Prepare the hardened Compose deployment",
+      "description": "The official GAIA CLI installer is the standard recommendation; use these steps when you specifically want the supplied host-Caddy variant. Save compose_yaml as compose.yaml and reverse_proxy_caddyfile as Caddyfile, point a real DNS name at the host, set GAIA_DOMAIN below to that name, and run this first-install block on a Docker Compose v2 host.",
+      "commands": "set -euo pipefail\nexport GAIA_DOMAIN=gaia.example.com\ninstall -d -m 700 ~/stacks/gaia\ncd ~/stacks/gaia\ncurl -fsSLo seccomp-mongo.json https://raw.githubusercontent.com/theexperiencecompany/gaia/desktop-v0.10.0/packages/cli/selfhost/seccomp-mongo.json\ntest -s compose.yaml && test -s Caddyfile && test ! -e .env\numask 077\ncat > .env <<EOF\nGAIA_DOMAIN=${GAIA_DOMAIN}\nGAIA_VERSION=latest\nINTERNAL_API_TOKEN=$(openssl rand -hex 32)\nPOSTGRES_PASSWORD=$(openssl rand -hex 24)\nFRONTEND_URL=https://${GAIA_DOMAIN}\nAPI_HOST_PORT=8000\nWEB_HOST_PORT=3000\nEOF"
+    },
+    {
+      "step_title": "2. Validate, pull, and start the complete stack",
+      "description": "Validate interpolation before pulling so missing files or malformed YAML fail early. The migration containers are intentional one-shot services; gaia-backend waits for both migrations and all four datastores, while gaia-web waits for a healthy API.",
+      "commands": "cd ~/stacks/gaia\ndocker compose config --quiet\ndocker compose pull\ndocker compose up -d\ndocker compose ps -a\ndocker compose logs --tail=80 migrate gaia-migrate"
+    },
+    {
+      "step_title": "3. Verify readiness and actual memory headroom",
+      "description": "Allow the documented ten-minute API health start period on slow or ARM hosts while migrations and model initialization finish. Do not repeatedly force-recreate the backend during a progressing first boot; inspect logs if readiness does not arrive.",
+      "commands": "cd ~/stacks/gaia\ncurl --fail --silent --show-error http://127.0.0.1:8000/health\ncurl --fail --silent --show-error http://127.0.0.1:8000/health/ready\ncurl --fail --silent --show-error --output /dev/null http://127.0.0.1:3000\ndocker stats --no-stream"
+    },
+    {
+      "step_title": "4. Enable HTTPS through the host Caddy service",
+      "description": "Install Caddy through your operating system packages, ensure DNS A and AAAA records are correct, then install the supplied path-split configuration. The API route disables response buffering for SSE; only the two loopback upstream ports need to exist on the host.",
+      "commands": "cd ~/stacks/gaia\nset -a; . ./.env; set +a\nsudo install -m 644 Caddyfile /etc/caddy/Caddyfile\nsudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy\ncurl --fail --silent --show-error https://${GAIA_DOMAIN}/health/ready"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "dependency failed to start: gaia-backend is unhealthy",
+      "cause": "A migration exited nonzero, a datastore never became healthy, or first-boot model initialization exceeded the health window. The backend is intentionally gated, so forcing the web container to restart will not repair the underlying failure.",
+      "fix_commands": "cd ~/stacks/gaia\ndocker compose ps -a\ndocker compose logs --tail=150 migrate gaia-migrate postgres mongo redis rabbitmq gaia-backend\ncurl -v http://127.0.0.1:8000/health\n# Correct the logged failure, then rerun the gated startup:\ndocker compose up -d --force-recreate migrate gaia-migrate gaia-backend"
+    },
+    {
+      "error_signature": "missing \"=\" after \"postgresql+asyncpg://\"",
+      "cause": "POSTGRES_URL is using a SQLAlchemy asyncpg dialect URL. GAIA also passes this value directly to psycopg for the langgraph checkpointer, which requires libpq URI syntax rather than postgresql+asyncpg://.",
+      "fix_commands": "cd ~/stacks/gaia\ndocker compose config | grep -A2 'POSTGRES_URL:'\n# In compose.yaml use postgresql://postgres:<password>@postgres:5432/langgraph\n# Keep the password on one line and use hexadecimal to avoid URL escaping.\ndocker compose up -d --force-recreate migrate gaia-backend"
+    },
+    {
+      "error_signature": "FATAL: password authentication failed for user \"postgres\"",
+      "cause": "POSTGRES_PASSWORD was changed after pgdata had already initialized. Docker entrypoint environment variables initialize a new cluster but do not rotate the role password in an existing database.",
+      "fix_commands": "cd ~/stacks/gaia\nset -a; . ./.env; set +a\ndocker compose exec postgres psql -U postgres -d langgraph -c \"ALTER ROLE postgres PASSWORD '${POSTGRES_PASSWORD}';\"\ndocker compose up -d --force-recreate migrate gaia-backend"
+    },
+    {
+      "error_signature": "mongod crashes with SIGSEGV shortly after startup (SERVER-121912)",
+      "cause": "On Linux 6.19 and newer, MongoDB 8 can hit a TCMalloc conflict with the kernel rseq ABI. GAIA ships both GLIBC_TUNABLES=glibc.pthread.rseq=0 and a seccomp profile to block rseq for this case.",
+      "fix_commands": "cd ~/stacks/gaia\ncurl -fsSLo seccomp-mongo.json https://raw.githubusercontent.com/theexperiencecompany/gaia/desktop-v0.10.0/packages/cli/selfhost/seccomp-mongo.json\ndocker compose config --quiet\ndocker compose up -d --force-recreate mongo\ndocker compose logs --tail=100 mongo"
+    },
+    {
+      "error_signature": "container exited with code 137 or OOMKilled=true",
+      "cause": "The host exhausted RAM during model initialization, concurrent workflow execution, document generation, browser work, or local inference. Swap can delay a kill but does not make a 4 GB host a supported GAIA deployment.",
+      "fix_commands": "free -m\ndocker stats --no-stream\nsudo dmesg -T | grep -i -E 'out of memory|oom|killed process' | tail -n 20\n# Move Ollama and optional browser work off this host and resize to at least 8 GB RAM.\ncd ~/stacks/gaia\ndocker compose up -d"
+    },
+    {
+      "error_signature": "502 Bad Gateway from Caddy",
+      "cause": "Caddy cannot reach a loopback upstream, the backend is still unhealthy, host ports were changed without updating Caddy, or /api/v1 and /health/ready were routed to Next.js instead of FastAPI.",
+      "fix_commands": "cd ~/stacks/gaia\ndocker compose ps\nss -ltn | grep -E ':(8000|3000)'\ncurl -v http://127.0.0.1:8000/health/ready\ncurl -v http://127.0.0.1:3000/\nsudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy"
+    }
+  ],
+  "architecture_notes": "GAIA is a stateful application suite, not a single Python container. The API image runs FastAPI on port 8000; Next.js serves port 3000; PostgreSQL’s custom image supplies pgvector and the langgraph database; MongoDB stores application and conversation state; Redis carries cache, SSE/rate-limit data, and ARQ jobs; RabbitMQ supports integration traffic. On an 8 GB host, allocate roughly 4.2 GB to application and model runtimes, 1.6 GB to databases and the broker, 0.7 GB to vector working sets, and 1.5 GB to kernel and page-cache headroom. These are sizing budgets, not measured guarantees.\n\nThe first memory spike is startup: migrations must finish before the backend becomes healthy, while baked embedding and reranker assets initialize and any overridden model populates models_cache. The official ten-minute health start period reflects that slow path. Deep research, document generation, browser automation, and concurrent proactive workflows then add CPU, token, and transient allocation pressure. The supplied self-host file has no independently scaled ARQ worker service, so increasing users or schedules cannot be handled by merely adding web replicas. Add RAM and CPU first, serialize expensive jobs, and keep Ollama off the 8 GB host.\n\nPersistence is split by design: pgdata, mongo_data, redis_data, rabbitmq_data, models_cache, workspace, and files all matter. Redis AOF reduces queued-job loss but is not a backup; RabbitMQ storage likewise does not make non-durable messages durable. The workspace uses a normal local volume at /mnt/jfs despite the JuiceFS variable name, while files holds uploaded and generated blobs. Back up databases, both file volumes, and .env together; model cache is rebuildable but expensive to fetch.\n\nMost OOM events will come from concurrent model initialization, workflow bursts, or adding local inference without increasing capacity. A 7B Q4 model needs about 6 GB VRAM, or equivalent CPU RAM plus runtime overhead; it is outside the base allocation. Watch docker stats, host OOM logs, migration exit codes, and health endpoints. Keep MongoDB’s rseq workaround on new Linux kernels. Treat vector growth and file retention as disk-and-RAM capacity inputs, not unlimited storage.",
+  "faqs": [
+    {
+      "question": "Does GAIA need a GPU, and can Ollama share the same server?",
+      "answer": "Hosted OpenAI, OpenRouter, or Gemini keys require no GPU. Ollama is optional and reachable through the host.docker.internal mapping already present in the backend. Do not include local inference in the 8 GB baseline: a 7B Q4 model needs roughly 6 GB VRAM, or similar system RAM plus runtime overhead when CPU-hosted. A separate inference host is operationally cleaner; 16 GB is the practical minimum for a small shared-host experiment."
+    },
+    {
+      "question": "How should I back up GAIA before an upgrade?",
+      "answer": "The documented CLI path provides gaia backup; use it when the CLI manages your installation. For this Compose variant, back up PostgreSQL and MongoDB consistently, archive the workspace and files volumes together, preserve .env and its secrets, and retain RabbitMQ and Redis data when scheduled-work continuity matters. The models_cache volume can be downloaded again. Run a restore drill because an AOF file or volume snapshot alone does not prove a usable cross-service restore."
+    },
+    {
+      "question": "Why is verified_version desktop-v0.10.0 while GAIA_VERSION defaults to latest?",
+      "answer": "desktop-v0.10.0 is the real repository release supplied for this guide, and the inspected Compose source came from that ref. It is not proof that GHCR publishes server images under the same desktop tag. The official self-host Compose defines GAIA_VERSION with a latest default, so this template preserves that fact. For reproducible production, identify a server-image release through GAIA’s installer or registry inventory, pin all related images together, back up, and then run the gated migrations."
+    },
+    {
+      "question": "Why is the hosted cloud equivalent listed as zero dollars?",
+      "answer": "Zero is an explicit unknown-price sentinel, not a claim that GAIA Cloud is free: no verified hosted subscription price was supplied. Model charges remain measurable. At the snapshot’s blended rates, 10 million tokens cost $0.293 on mistralai/mistral-nemo, $0.40 on deepseek/deepseek-v4.1-flash-1214, and $0.525 on qwen/qwen4-35b-a3b. Those arithmetic examples exclude server, storage, search, and integration costs and are not usage forecasts."
+    },
+    {
+      "question": "Can a business self-host GAIA under the same terms as an individual?",
+      "answer": "Not according to the supplied README. It states that the license is noncommercial: personal and non-profit self-hosting is free, while running GAIA inside a business requires an enterprise license. The NOASSERTION value in repository metadata means the license was not automatically recognized, not that the code is unrestricted. Review LICENSE.md and obtain the appropriate commercial terms before a company deployment; infrastructure sizing does not change that requirement."
+    },
+    {
+      "question": "Should I use the official installer or this Compose template?",
+      "answer": "Use the official path for a normal installation: curl -fsSL https://heygaia.io/install.sh | sh, then gaia status, gaia doctor, gaia backup, and gaia update for lifecycle operations. It writes the expected application environment and selects the published stack. Choose this Compose variant only when you need host-level Caddy routing and loopback-only API/web ports, and accept responsibility for generating secrets, retaining seccomp-mongo.json, checking image tags, running migrations, and testing upgrades yourself."
+    },
+    {
+      "question": "How does capacity change as users and proactive workflows increase?",
+      "answer": "Start with the 8 GB, 4 vCPU baseline and budget an additional 1.5 GB per ten active users as a planning increment, not a hard concurrency guarantee. Scheduled inbox triage, research, and document work can consume more resources than interactive page views. Track API latency, queue age, Postgres and Mongo working sets, and OOM events before adding replicas. Because this stack exposes no separately scalable ARQ worker service, vertical headroom and limiting expensive concurrent jobs are the first controls."
+    }
+  ]
+}
