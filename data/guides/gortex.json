@@ -1,0 +1,204 @@
+{
+  "slug": "gortex",
+  "title": "Gortex Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "zzet/gortex",
+  "repo_url": "https://github.com/zzet/gortex",
+  "category": "MCP Servers",
+  "updated_at": "2026-12-25",
+  "verified_version": "v0.64.14",
+  "stars_snapshot": 3040,
+  "license": "Apache-2.0",
+  "summary": "Gortex is a single statically linked Go daemon (Apache-2.0) that indexes repositories into a live SQLite-backed code graph of symbols, calls, types and cross-repository contracts using built-in tree-sitter grammars, then serves it to coding agents over MCP (a stdio-to-socket proxy by default, with an optional Streamable HTTP endpoint on /mcp plus a /v1 JSON API) and a CLI. It ships no Dockerfile, no official image and no external services: one process, an on-disk store under ~/.gortex, an optional CPU ONNX embedder for semantic search, and no GPU or LLM requirement for its core answers.",
+  "verdict_150w": "Self-host Gortex if your agents burn context re-reading code across several repositories or worktrees: one daemon answers symbol, caller and blast-radius queries from a local graph, with no GPU, no LLM key and no data leaving the machine. Skip it for multi-tenant web serving: it is a per-machine daemon with a default in-memory MCP session store, not a horizontally scalable app. Budget 4 GB RAM and 2 vCPU for an always-on shared daemon (a single-repo workstation daemon survives on 2 GB), plus 40 GB of disk: the preflight forecast is 64 store bytes per source byte plus a 1 GiB reserve, and each schema upgrade keeps a backup copy for 14 days. The primary operational catch is the watcher: a repository the daemon cannot write its startup marker into, or an exhausted inotify budget, silently degrades to stale answers while `gortex repos` still reports fresh. Keep the HTTP surface on 127.0.0.1 behind a bearer token and exclude vendored trees before the first index.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 0.2,
+    "base_vcpu": 2,
+    "base_disk_gb": 40,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 1.5,
+      "database_cache": 1.0,
+      "vector_index": 0.5,
+      "os_headroom": 1.0
+    },
+    "saas_cloud_equivalent_usd_mo": 0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  gortex:\n    # No official image exists at v0.64.14: build the tagged source with the\n    # CGO recipe from docs/installation.md (\"From source\").\n    build:\n      context: https://github.com/zzet/gortex.git#v0.64.14\n      dockerfile_inline: |\n        FROM golang:1.27.3-bookworm AS build\n        WORKDIR /src\n        COPY . .\n        RUN CGO_CFLAGS=\"-O2 -g -fno-strict-aliasing\" CGO_CXXFLAGS=\"-O2 -g -fno-strict-aliasing\" \\\n            go build -o /out/gortex ./cmd/gortex/\n        FROM debian:bookworm-slim\n        RUN apt-get update \\\n            && apt-get install -y --no-install-recommends git ca-certificates curl \\\n            && rm -rf /var/lib/apt/lists \\\n            && useradd --create-home --uid 10001 gortex\n        COPY --from=build /out/gortex /usr/local/bin/gortex\n        USER gortex\n        WORKDIR /home/gortex\n    image: local/gortex:v0.64.14\n    restart: unless-stopped\n    command: [\"gortex\", \"daemon\", \"start\", \"--http-addr\", \"0.0.0.0:7411\", \"--http-allowed-host\", \"${GORTEX_PUBLIC_HOST:-gortex.example.com}\"]\n    environment:\n      GORTEX_DAEMON_HTTP_TOKEN: ${GORTEX_DAEMON_HTTP_TOKEN:?set GORTEX_DAEMON_HTTP_TOKEN in .env}\n      GORTEX_DAEMON_MEMLIMIT: 2GiB\n      GORTEX_INDEX_WORKERS: \"4\"\n      GORTEX_POTION_DOWNLOAD: \"0\"\n      DO_NOT_TRACK: \"1\"\n    ports:\n      - \"127.0.0.1:7411:7411\"\n    volumes:\n      - gortex_home:/home/gortex\n      - /srv/repos:/srv/repos\n    ulimits:\n      nofile:\n        soft: 65536\n        hard: 65536\n    mem_limit: 6g\n    pids_limit: 512\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-fsS\", \"http://127.0.0.1:7411/healthz\"]\n      interval: 30s\n      timeout: 5s\n      retries: 3\nvolumes:\n  gortex_home:\n",
+    "default_port": 7411,
+    "container_service_name": "gortex",
+    "env_vars": [
+      {
+        "name": "GORTEX_DAEMON_HTTP_TOKEN",
+        "default": "",
+        "description": "Bearer token checked on every /mcp and /v1/* request. Mandatory for any non-loopback bind such as 0.0.0.0 inside a container; pass it in the environment, never as a command-line flag.",
+        "required": true
+      },
+      {
+        "name": "GORTEX_DAEMON_HTTP_ADDR",
+        "default": "127.0.0.1:7411",
+        "description": "TCP listen address for the HTTP surface (/mcp plus /v1). Unset here, in --http-addr and in daemon.http_addr, HTTP stays disabled and the daemon speaks only over its Unix socket.",
+        "required": false
+      },
+      {
+        "name": "GORTEX_DAEMON_MEMLIMIT",
+        "default": "a quarter of host RAM, clamped to 1-8 GiB",
+        "description": "Standing Go soft memory limit (GOMEMLIMIT) for the daemon. The cold-index window raises it temporarily and restores it afterwards.",
+        "required": false
+      },
+      {
+        "name": "GORTEX_INDEX_WORKERS",
+        "default": "runtime.NumCPU()",
+        "description": "Concurrent parse workers for the cold index. Lower it on small instances to cap CPU and peak memory; a repository's own index.workers setting wins over it.",
+        "required": false
+      },
+      {
+        "name": "GORTEX_RECONCILE_INTERVAL",
+        "default": "1h",
+        "description": "Janitor tick that re-walks every tracked repository against disk. Shorten it on bind mounts or NFS where inotify events can be missed.",
+        "required": false
+      },
+      {
+        "name": "GORTEX_POTION_DOWNLOAD",
+        "default": "1",
+        "description": "Set to 0 to stop the rerank channel from fetching the potion-code-16M-v2 model from Hugging Face on first use (air-gapped servers).",
+        "required": false
+      },
+      {
+        "name": "DO_NOT_TRACK",
+        "default": "",
+        "description": "Set to 1 to disable the opt-in usage telemetry globally, including for the optional ONNX embedder.",
+        "required": false
+      },
+      {
+        "name": "GORTEX_VERSION",
+        "default": "latest",
+        "description": "Pins the release the get.gortex.dev installer downloads, for example v0.64.14.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "gortex.example.com {\n\t# The daemon validates \"Authorization: Bearer <token>\" on /mcp and /v1/* itself.\n\t# flush_interval -1 streams MCP server-push events without buffering.\n\treverse_proxy 127.0.0.1:7411 {\n\t\tflush_interval -1\n\t}\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Install the signed binary on each workstation (canonical path)",
+      "description": "Upstream ships no container image. The installer downloads the statically linked Linux release, verifies its SHA-256 against checksums.txt, and installs into ~/.local/bin. `gortex install` wires every coding agent it detects; `--start --track` also launches the daemon and tracks the current directory.",
+      "commands": "curl -fsSL https://get.gortex.dev | sh\ngortex version                    # v0.64.14 or newer\ngortex install --start --track    # agents, daemon wiring, track this directory\ngortex doctor                     # zero-op setup report"
+    },
+    {
+      "step_title": "2. Build and start a shared daemon container (optional central index)",
+      "description": "There is no official registry image at v0.64.14, so the compose template builds the tagged source with the exact CGO flags from docs/installation.md. Inside the container the daemon must bind 0.0.0.0:7411 to be reachable through Docker's bridge network, which counts as a non-loopback bind and therefore requires a bearer token. Docker publishes the port on host loopback only.",
+      "commands": "mkdir -p ~/stacks/gortex && cd ~/stacks/gortex\n# save compose_yaml above as compose.yaml, then:\ncat <<EOF > .env\nGORTEX_DAEMON_HTTP_TOKEN=$(openssl rand -hex 32)\nGORTEX_PUBLIC_HOST=gortex.example.com\nEOF\nchmod 600 .env\nsudo mkdir -p /srv/repos            # clone the repositories to index here\ndocker compose up -d --build\ndocker compose logs -f --tail=50 gortex"
+    },
+    {
+      "step_title": "3. Track repositories and confirm the watcher is live",
+      "description": "Track each git repository root individually. Never track $HOME, / or the parent of many repositories: that triggers a runaway warmup. The mount must be read-write and writable by uid 10001, because a root the daemon cannot write its startup marker into is never watched.",
+      "commands": "docker compose exec gortex gortex track /srv/repos/api\ndocker compose exec gortex gortex track /srv/repos/web\ndocker compose exec gortex gortex repos            # per-repo freshness flag\ndocker compose exec gortex gortex daemon status    # memory, sessions, watcher state\ncurl -fsS http://127.0.0.1:7411/healthz && echo"
+    },
+    {
+      "step_title": "4. Verify an authenticated API call",
+      "description": "`/healthz` is exempt from authentication; every /v1 route requires the bearer token. `gortex call` reaches the same tool handlers the MCP surface exposes.",
+      "commands": "export GORTEX_DAEMON_HTTP_TOKEN=$(grep '^GORTEX_DAEMON_HTTP_TOKEN=' .env | cut -d= -f2)\ncurl -fsS -H \"Authorization: Bearer $GORTEX_DAEMON_HTTP_TOKEN\" http://127.0.0.1:7411/v1/health\ndocker compose exec -w /srv/repos/api gortex gortex call graph_stats"
+    },
+    {
+      "step_title": "5. Terminate TLS with Caddy and attach remote agents",
+      "description": "Caddy publishes the loopback port over HTTPS. The daemon enforces a Host-header check against DNS rebinding, so the public name must be passed as --http-allowed-host (already in the compose command). Remote developers route to the server through their local daemon's multi-server roster.",
+      "commands": "sudo cp Caddyfile /etc/caddy/Caddyfile && sudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy\n# on each workstation that runs a local gortex daemon:\nexport WORK_TOK='<the same bearer token>'\ngortex daemon server add work --url https://gortex.example.com --auth-token-env WORK_TOK\ngortex daemon restart        # roster changes are read only at start"
+    },
+    {
+      "step_title": "6. Persist across reboots and maintain the store",
+      "description": "For the host-installed daemon, `install-service` registers a systemd --user unit (com.zzet.gortex.service); lingering keeps it alive after logout. The graph store is durable on disk, and schema-upgrade backups are pruned after 14 days.",
+      "commands": "gortex daemon install-service\ngortex daemon service-status\nloginctl enable-linger \"$USER\"\ngortex daemon logs -n 50         # rotated daemon.log; crashes in daemon.stderr.log\ngortex upgrade                   # in-place binary upgrade\ngortex store cleanup-backup     # reclaim schema-upgrade backups early"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "gortex: /lib/x86_64-linux-gnu/libstdc++.so.6: version `GLIBCXX_3.4.32' not found",
+      "cause": "A dynamically linked binary carries the build host's GLIBCXX floor: Linux releases up to v0.61.4, or a source build compiled on Ubuntu 24.04 or Debian 13. Debian 12 and Ubuntu 22.04 top out at GLIBCXX_3.4.30 and GLIBCXX_3.4.29.",
+      "fix_commands": "# Install a current statically linked release; no workaround is needed\ncurl -fsSL https://get.gortex.dev | sh\ngortex version\nldd \"$(command -v gortex)\"    # expect: not a dynamic executable"
+    },
+    {
+      "error_signature": "daemon: some repositories are not being watched (watcher_poller_fallback in /v1/health)",
+      "cause": "inotify or file-descriptor exhaustion, or a repository root the daemon cannot write its startup marker into (read-only bind mount, wrong uid). The graph keeps answering from a stale snapshot and `gortex repos` still prints fresh because it only compares commit SHAs.",
+      "fix_commands": "cat /proc/sys/fs/inotify/max_user_watches            # host-wide sysctl, shared by containers\nsudo sysctl -w fs.inotify.max_user_watches=1048576\nmount | grep /srv/repos                           # must not be mounted ro\n# make each repo root writable by uid 10001, then:\ndocker compose restart gortex\ndocker compose exec gortex gortex daemon status"
+    },
+    {
+      "error_signature": "HTTP 403 Forbidden on POST /mcp and every /v1 route behind Caddy",
+      "cause": "DNS-rebinding protection: requests whose Host header is neither loopback nor the listener's own hostname are rejected until the name is allow-listed. Caddy forwards the public hostname, which the daemon has never seen.",
+      "fix_commands": "# keep --http-allowed-host <public name> in the service command, then:\ndocker compose up -d --force-recreate\ncurl -fsS -H \"Authorization: Bearer $GORTEX_DAEMON_HTTP_TOKEN\" https://gortex.example.com/v1/health"
+    },
+    {
+      "error_signature": "prefix_collision (non-zero exit from gortex track)",
+      "cause": "Two tracked roots resolve to the same prefix, by default the directory basename (one/src and two/src). The error names the repository that currently owns the prefix.",
+      "fix_commands": "docker compose exec gortex gortex repos\ndocker compose exec gortex gortex track --name other-src /srv/repos/two/src\ndocker compose exec gortex gortex daemon reload"
+    },
+    {
+      "error_signature": "track_store_space: new repository index refused before it starts",
+      "cause": "The store preflight forecasts 64 bytes of final store per admitted source byte plus a 1 GiB reserve, and the volume has less free space than that. Retained schema-upgrade backups may be holding the space.",
+      "fix_commands": "# host install; for the container prefix each gortex command with:\n#   docker compose exec gortex\ndf -h ~/.gortex/store\nsudo du -sh ~/.gortex/store*\ngortex store cleanup-backup\ngortex config exclude add \"vendor/\"\ngortex config exclude add \"**/*.pb.go\"\ngortex track /srv/repos/api"
+    },
+    {
+      "error_signature": "HTTP 404 with JSON-RPC -32001 session not found on POST /mcp",
+      "cause": "Streamable HTTP sessions live in an in-memory TTL store (30 minutes idle by default) and disappear on daemon restart. They are not shared between replicas, so a round-robin load balancer breaks them.",
+      "fix_commands": "# client: re-send initialize without a session id, then retry the rejected request once\n# server: add to the service environment in compose.yaml, then recreate\n#   GORTEX_MCP_SESSION_IDLE_TTL: 2h\ndocker compose up -d\n# route /mcp for one hostname to exactly one daemon"
+    },
+    {
+      "error_signature": "Runaway warmup: CPU and RAM pinned after tracking the wrong directory",
+      "cause": "`gortex track` was pointed at a home directory, a repository parent or another huge tree. Online untrack cannot reliably interrupt a repository that is still warming, so the daemon must be stopped first.",
+      "fix_commands": "docker compose stop gortex\ndocker compose run --rm gortex gortex untrack /srv/repos/unwanted-repository\ndocker compose start gortex\ndocker compose exec gortex gortex status   # orphan-prefix purge drops its rows on next start"
+    },
+    {
+      "error_signature": "Custom tree-sitter grammars under index.grammars are skipped with a warning",
+      "cause": "Official Linux binaries are statically linked (netgo, osusergo and static_link build tags in .goreleaser.yml), so they cannot load grammar shared objects at runtime. The 257 built-in grammars are unaffected.",
+      "fix_commands": "# build the dynamically linked variant on the target distribution\ngit clone https://github.com/zzet/gortex.git && cd gortex\ngit checkout v0.64.14\nCGO_CFLAGS=\"-O2 -g -fno-strict-aliasing\" CGO_CXXFLAGS=\"-O2 -g -fno-strict-aliasing\" go build -o gortex ./cmd/gortex/\nsudo install -m 0755 gortex /usr/local/bin/gortex && gortex version"
+    },
+    {
+      "error_signature": "tree-sitter heap corruption or SIGSEGV in a self-built binary",
+      "cause": "Building with gcc without disabling strict aliasing corrupts tree-sitter heaps (upstream issue #821). The same flags are missing when CGO_CFLAGS and CGO_CXXFLAGS are overridden without them.",
+      "fix_commands": "CGO_CFLAGS=\"-O2 -g -fno-strict-aliasing\" CGO_CXXFLAGS=\"-O2 -g -fno-strict-aliasing\" \\\n  go build -o gortex ./cmd/gortex/\n# or let the Makefile set them:\nmake build"
+    }
+  ],
+  "architecture_notes": "Gortex is one long-lived Go process plus a SQLite store; there is no database server, message broker or vector database to size. Parsing is CGO tree-sitter with 257 built-in grammars, so the cold index is the CPU and memory peak: `index.workers` defaults to `runtime.NumCPU()` parallel parse workers, and the daemon temporarily raises its soft memory ceiling during that window. At rest the retained heap is small; the project's own harness reports a 4.7 MB retained set for a 250-node fixture, and memory tracks workspace size rather than the number of connected agents, each of which is only a ~5 MB stdio-to-socket proxy.\n\nThe daemon budgets itself against host RAM. `GORTEX_DAEMON_MEMLIMIT` defaults to a quarter of RAM clamped to 1-8 GiB, the in-memory shadow gate takes 25% of that (clamped to 1-2 GiB), and bounded caches sit on top: 512 MiB for edit-delta stacks, 256 MiB for lazily built trigram search indexes and 64 MiB for edge texts. Because the shadow floor alone is 1 GiB, a 2 GB host has almost no margin for the Go runtime, the ONNX embedder and the page cache; 4 GB is the sane floor for a shared daemon. `debug.FreeOSMemory` plus `malloc_trim(0)` run at burst boundaries to return freed tree-sitter buffers to the OS.\n\nPersistence is the store under `~/.gortex/store` (SQLite with a write-ahead log). A restart reopens it in about 200 ms instead of re-parsing, so never run it on ephemeral container storage. Disk is preflight-forecast at 64 store bytes per admitted source byte plus a 1 GiB reserve (`track_store_space` refuses earlier), and a schema upgrade writes a full `.backup` copy that is pruned after 14 days, so reserve twice the store size. The quiet failure is a dead watcher: inotify or file-descriptor exhaustion drops a repository to a poller or stops watching, the graph stops advancing, and results look healthy while going stale. An hourly reconcile janitor is the backstop.",
+  "faqs": [
+    {
+      "question": "Does Gortex need a GPU, CUDA or a local LLM?",
+      "answer": "No. The `cuda` module in go.mod is a tree-sitter grammar for parsing CUDA source files, not a GPU dependency; the graph, search and edit-safety tools are deterministic Go code. The only model involved by default is an optional ~90 MB MiniLM-L6-v2 ONNX embedder that runs on CPU for semantic search. Optional LLM features (`review --use-llm`, `wiki --enhance`, `ask`) call a configured provider: in-process llama.cpp requires a `-tags llama` build plus a .gguf file, and Ollama or any OpenAI-compatible endpoint also works. VRAM tiers apply only if you choose that path."
+    },
+    {
+      "question": "Is there an official Docker image or compose file?",
+      "answer": "No. At v0.64.14 the repository contains no Dockerfile and no compose file. GoReleaser publishes tarballs, .deb/.rpm/.apk packages, a Homebrew cask and a Scoop manifest. The compose template in this guide builds the tagged source with the exact CGO flags from docs/installation.md, because the tree-sitter extractors need a C toolchain. On workstations, prefer the signed static binary."
+    },
+    {
+      "question": "Why does the daemon demand a token inside a container that only publishes to 127.0.0.1?",
+      "answer": "The rule applies to the daemon's own bind address, not to Docker's published port. A bridge-network container must listen on 0.0.0.0:7411 to be reachable, and any non-loopback bind requires `--http-auth-token` or `GORTEX_DAEMON_HTTP_TOKEN`. The daemon then checks an `Authorization: Bearer` header on every `/mcp` and `/v1/*` request; only `/healthz` is exempt. For a true loopback daemon, run the service with `network_mode: host` and `GORTEX_DAEMON_HTTP_ADDR=127.0.0.1:7411`."
+    },
+    {
+      "question": "How do remote agents and teammates use the shared server?",
+      "answer": "Two ways. An MCP client can call `https://gortex.example.com/mcp` directly with the bearer header using the Streamable HTTP transport: POST sends requests, GET opens the server-push stream and DELETE ends a session. Alternatively, a developer's local daemon routes to it through the multi-server roster: `gortex daemon server add work --url https://gortex.example.com --auth-token-env WORK_TOK`, followed by a daemon restart, because roster changes are read only at start."
+    },
+    {
+      "question": "Where does Gortex keep its state, and how do I back it up?",
+      "answer": "Everything lives under `~/.gortex`: `config.yaml` (tracked repositories and daemon settings), `store/` (the SQLite graph with its WAL files), `models/` (downloaded embedding models), `servers.toml` (the roster) and rotated `daemon.log` and `daemon.stderr.log` files. The graph is derived data, so a backup of the repositories plus `config.yaml` is enough to rebuild it. `gortex daemon stop` is clean because the store is already on disk."
+    },
+    {
+      "question": "Can agents edit code through the shared HTTP server?",
+      "answer": "Within limits. HTTP sessions are treated as agent sessions: caller-named paths must resolve inside a tracked repository, Git metadata and agent configuration are not writable, and out-of-repository writes or force-tracking a broad root require the `gortex` CLI with its operator role. Edit tools modify the working tree the daemon can see, so they only make sense when the agent shares that filesystem. Remote teams should use the server for read-only queries, reviews and blast-radius analysis."
+    },
+    {
+      "question": "Does Gortex scale horizontally?",
+      "answer": "Not as one logical service. The daemon is a single process per machine with an in-memory MCP session store and one SQLite store, so replicas behind a round-robin load balancer lose sessions and serve partial indexes. Scale by running separate daemons for separate repository sets and letting each local daemon route to them through the roster. Upstream notes that the session store interface can be swapped for a Redis-backed adapter to share state across replicas."
+    },
+    {
+      "question": "Why does `gortex repos` report fresh while answers look stale?",
+      "answer": "The freshness flag compares the indexed commit SHA with `git rev-parse`, not with the watcher. When inotify watches or file descriptors run out, the daemon falls back to its adaptive poller or stops watching, and the graph stops advancing. Check `gortex daemon status` for `watcher_fallback` or a POLLER state and `/v1/health` for `watcher_poller_fallback`; the hourly reconcile pass is the safety net."
+    }
+  ]
+}
