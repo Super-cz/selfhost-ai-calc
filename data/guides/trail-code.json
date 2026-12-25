@@ -1,0 +1,160 @@
+{
+  "slug": "trail-code",
+  "title": "Trail Code Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "trailhq/Trail-Code",
+  "repo_url": "https://github.com/trailhq/Trail-Code",
+  "category": "MCP Servers",
+  "updated_at": "2026-12-25",
+  "verified_version": "v0.21.1",
+  "stars_snapshot": 11877,
+  "license": "MIT",
+  "summary": "Trail Code v0.21.1 packages the Graft GitHub App as a non-root Node 22 service on port 3000, with git-based pull-request fetching and a persistent Markdown page store. Its tree-sitter context graph runs without an LLM for structural queries; optional deep builds call a provider-neutral LLM API, so the base service needs neither a database nor a GPU.",
+  "verdict_150w": "Trail Code’s supplied container is a single Node 22 GitHub App, not a multi-database AI platform. Use 2 GB RAM, 2 vCPUs, and 25 GB disk as the practical floor for a small team; choose 4 GB when deep builds or repository fetches overlap. No GPU is required with hosted OpenAI-compatible or Anthropic endpoints. Self-host when pull-request context and shared pages must remain on infrastructure you control, or when provider-neutral deep indexing through OpenRouter, LiteLLM, or Ollama matters. Skip the server when you only need the local Claude Code plugin: the documented npm installation avoids operating HTTP infrastructure. Prefer a managed offering if you cannot maintain GitHub credentials, TLS, backups, and upgrades. The main operational catch is burst memory and disk I/O during git fetches and tree-sitter graph construction, not steady web traffic. Shared pages also require a correctly owned, backed-up volume; rebuilding the container does not protect them.",
+  "hardware_profile": {
+    "base_ram_gb": 2.0,
+    "per_10_users_ram_gb": 0.5,
+    "base_vcpu": 2,
+    "base_disk_gb": 25,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 0.8,
+      "database_cache": 0.0,
+      "vector_index": 0.0,
+      "os_headroom": 1.2
+    },
+    "saas_cloud_equivalent_usd_mo": 20.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  app:\n    build:\n      context: .\n      dockerfile: Dockerfile\n    image: trail-code:v0.21.1\n    restart: unless-stopped\n    environment:\n      NODE_ENV: production\n      PORT: ${PORT:-3000}\n      GRAFT_PAGE_DIR: /var/lib/graft/pages\n      GRAFT_PROVIDER: ${GRAFT_PROVIDER:-openai}\n      GRAFT_API_KEY: ${GRAFT_API_KEY:-}\n      GRAFT_MODEL: ${GRAFT_MODEL:-meta-llama/llama-3.1-8b-instruct}\n      GRAFT_BASE_URL: ${GRAFT_BASE_URL:-https://openrouter.ai/api/v1}\n      GRAFT_DIR: ${GRAFT_DIR:-.context}\n    ports:\n      - \"127.0.0.1:${PORT:-3000}:${PORT:-3000}\"\n    volumes:\n      - trail_pages:/var/lib/graft/pages\n    security_opt:\n      - no-new-privileges:true\n    logging:\n      driver: json-file\n      options:\n        max-size: \"10m\"\n        max-file: \"3\"\n\nvolumes:\n  trail_pages:",
+    "default_port": 3000,
+    "container_service_name": "app",
+    "env_vars": [
+      {
+        "name": "PORT",
+        "default": "3000",
+        "description": "HTTP port used by the Node app, its inherited health check, and the loopback-only published port.",
+        "required": true
+      },
+      {
+        "name": "GRAFT_PAGE_DIR",
+        "default": "/var/lib/graft/pages",
+        "description": "Persistent shared-page directory prepared and owned by the node user in the official Dockerfile.",
+        "required": true
+      },
+      {
+        "name": "GRAFT_PROVIDER",
+        "default": "openai",
+        "description": "LLM wire format for deep builds; openai supports OpenAI-compatible endpoints, while anthropic, litellm, and orcarouter are also documented.",
+        "required": false
+      },
+      {
+        "name": "GRAFT_API_KEY",
+        "default": "",
+        "description": "Provider credential required only for build --deep; deterministic structural builds, checks, maps, and traversal need no key.",
+        "required": false
+      },
+      {
+        "name": "GRAFT_MODEL",
+        "default": "meta-llama/llama-3.1-8b-instruct",
+        "description": "Provider-specific model identifier used for concept nodes and per-symbol summaries during deep graph generation.",
+        "required": false
+      },
+      {
+        "name": "GRAFT_BASE_URL",
+        "default": "https://openrouter.ai/api/v1",
+        "description": "Base URL for the openai wire format; point this to a reachable OpenRouter, LiteLLM, Ollama, or other compatible endpoint.",
+        "required": false
+      },
+      {
+        "name": "GRAFT_DIR",
+        "default": ".context",
+        "description": "Repository-relative directory for the regenerable linked-Markdown context graph.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "trail-code.example.com {\n  encode zstd gzip\n  reverse_proxy 127.0.0.1:3000\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Clone and pin the audited release",
+      "description": "Build the release tag rather than a floating branch. The Dockerfile needs the complete source tree because its prepare lifecycle builds TypeScript, viewer, plugin, and grammar assets; the build stage installs Python, make, and g++ for native dependencies.",
+      "commands": "git clone https://github.com/trailhq/Trail-Code.git\ncd Trail-Code\ngit checkout v0.21.1\ntest -f Dockerfile && test -f tsconfig.json && test -f package-lock.json"
+    },
+    {
+      "step_title": "2. Create private provider configuration",
+      "description": "Save the supplied compose_yaml as compose.yaml in the repository root, then create .env without entering the API key in shell history. An empty key is valid for deterministic structural operations; deep builds require a real provider credential.",
+      "commands": "umask 077\nread -r -s -p 'OpenRouter API key (empty for structural-only): ' GRAFT_API_KEY; printf '\\n'\n{\n  printf 'PORT=3000\\n'\n  printf 'GRAFT_PROVIDER=openai\\n'\n  printf 'GRAFT_BASE_URL=https://openrouter.ai/api/v1\\n'\n  printf 'GRAFT_MODEL=meta-llama/llama-3.1-8b-instruct\\n'\n  printf 'GRAFT_API_KEY=%s\\n' \"$GRAFT_API_KEY\"\n} > .env\nunset GRAFT_API_KEY"
+    },
+    {
+      "step_title": "3. Build and start one application container",
+      "description": "Use the repository Dockerfile unchanged. Do not move npm ci into the runtime stage or disable dependency scripts: tree-sitter native bindings are compiled in the build stage and copied forward. The named volume adopts the prepared node ownership for the page store.",
+      "commands": "docker compose build --pull app\ndocker compose up -d app\ndocker compose ps app\ndocker compose logs --tail=80 app"
+    },
+    {
+      "step_title": "4. Verify health before enabling TLS ingress",
+      "description": "Check the real health endpoint through the loopback binding first. After installing the supplied Caddyfile, validate and reload Caddy only when DNS is correct and the release’s GitHub App credential and webhook configuration is complete; TLS does not replace application authentication.",
+      "commands": "curl --fail --silent --show-error http://127.0.0.1:3000/healthz\ndocker inspect --format '{{json .State.Health}}' \"$(docker compose ps -q app)\"\ndocker stats --no-stream\nsudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "The specified path does not exist: 'tsconfig.json'",
+      "cause": "A customized manifests-only Docker layer ran the package prepare or postinstall lifecycle before copying sources. The official Dockerfile temporarily removes those two package scripts during dependency installation, then copies the tree and runs them explicitly.",
+      "fix_commands": "test -f package.json && test -f package-lock.json && test -f tsconfig.json\ndocker compose build --pull app"
+    },
+    {
+      "error_signature": "find Python ... could not be run",
+      "cause": "A slim custom build stage omitted the node-gyp toolchain required to compile tree-sitter grammars. Python 3, make, and g++ belong in the build stage only; the runtime image should remain slim.",
+      "fix_commands": "docker compose build --pull --no-cache --progress=plain app\ndocker compose up -d app"
+    },
+    {
+      "error_signature": "npm WARN EBADENGINE: commander@15 requires node >=22.12",
+      "cause": "The build used Node 20 or a stale Node 22 base even though commander 15 declares Node 22.12 or newer. Native bindings must also be compiled and run on matching Node 22 base images.",
+      "fix_commands": "docker compose build --pull app\ndocker compose run --rm --no-deps --entrypoint node app --version\ndocker compose up -d app"
+    },
+    {
+      "error_signature": "EACCES: permission denied under /var/lib/graft/pages",
+      "cause": "A root-owned bind mount or incorrectly initialized volume replaced the image directory owned by node. The container intentionally runs unprivileged and cannot repair that mount itself.",
+      "fix_commands": "docker compose stop app\ndocker compose run --rm --no-deps --user root --entrypoint chown app -R node:node /var/lib/graft/pages\ndocker compose start app"
+    },
+    {
+      "error_signature": "bind for 127.0.0.1:3000 failed: address already in use",
+      "cause": "Another host process occupies TCP 3000. Move both the application and loopback publication to 3001 through PORT, then change the Caddy reverse_proxy target to 127.0.0.1:3001 before reloading it.",
+      "fix_commands": "sudo ss -ltnp '( sport = :3000 )'\nsed -i 's/^PORT=.*/PORT=3001/' .env\ndocker compose up -d --force-recreate app\ncurl --fail --silent --show-error http://127.0.0.1:3001/healthz"
+    }
+  ],
+  "architecture_notes": "The supplied Dockerfile starts one non-root Node 22 process, node dist/app/main.js, with git and CA certificates as the only explicit runtime additions. It declares no PostgreSQL, Redis, vector database, or separate worker. Accordingly, the 2 GB baseline assigns 0.8 GB to Node/V8, WASM parsers, git children, and one moderate build; zero to database cache and vector index; and 1.2 GB to Linux, Docker, filesystem cache, and safety headroom. This is a sizing model, not a measured idle-RSS claim. Idle HTTP service should be much smaller, but a 512 MB VPS leaves little protection when parser modules and repository data coexist.\n\nStructural indexing is deterministic tree-sitter work and needs no model key. build --deep adds concept and per-symbol LLM summaries, shifting latency and cost to the selected provider; local inference memory is outside this profile. Nine grammars compiled through node-gyp make cold image builds CPU-heavy, while runtime pressure comes from concurrent pull-request ref fetches, repository reads, tree-sitter parsing, Markdown generation, and websocket/page traffic. There is no evidenced Redis queue to absorb bursts: serialize deep builds and avoid multiple replicas on the 2 GB tier. Two vCPUs suit one active build; use four and 4 GB RAM for overlapping jobs.\n\nOnly /var/lib/graft/pages is explicitly prepared for persistent shared pages. Back up that named volume and the environment secrets; a repository’s .context graph is a regenerable cache, not a substitute for page backups. The 25 GB disk allowance covers image layers, git clones, pages, and logs, but large monorepos require measurement and log rotation. Under a cgroup limit, V8 can exhaust native/WASM and child-process headroom before reporting a JavaScript heap error, producing exit 137 or OOMKilled. Limit concurrency first, preserve OS headroom, then raise RAM; merely increasing NODE_OPTIONS heap can make native-memory OOM worse.",
+  "faqs": [
+    {
+      "question": "Are PostgreSQL, Redis, or a vector database required?",
+      "answer": "No such service appears in the supplied Dockerfile or environment template. The application persists shared pages as files under /var/lib/graft/pages, while Graft builds a linked-Markdown context graph using tree-sitter. The zero database-cache and vector-index allocations are deliberate. Adding PostgreSQL, Redis, Qdrant, or another sidecar would increase memory without providing an integration supported by the supplied release evidence."
+    },
+    {
+      "question": "Can Trail Code use Ollama, and when is a GPU necessary?",
+      "answer": "Set GRAFT_PROVIDER=openai and GRAFT_BASE_URL to an Ollama /v1 endpoint reachable from the container, then select the locally available GRAFT_MODEL. Only deep builds call the model; structural graph operations remain deterministic. Hosted APIs require no GPU. For a separate local inference service, the 6, 10, 22, and 44 GB quantized VRAM tiers are planning estimates and must be added to, never carved out of, Trail Code’s 2 GB application budget."
+    },
+    {
+      "question": "What must be backed up before upgrading from v0.21.1?",
+      "answer": "Back up the trail_pages named volume, .env, and any GitHub App credentials or proxy configuration stored outside the repository. Stop the app for a consistent filesystem archive and test restoration into a new volume. The per-repository .context directory is regenerable and has lower backup priority. After reviewing release notes, check out the desired tag, rebuild with docker compose build --pull app, recreate the container, and verify /healthz before deleting any prior backup."
+    },
+    {
+      "question": "How much can a deep build cost with the supplied OpenRouter snapshot?",
+      "answer": "Using meta-llama/llama-3.1-8b-instruct at the supplied $0.02 per million input tokens and $0.04 per million output tokens, a run consuming 10 million input and 1 million output tokens costs 10 × $0.02 plus 1 × $0.04, or $0.24. Structural builds incur no model charge. Actual deep-build cost varies with symbol count, prompts, retries, caching, and provider routing, so measure usage rather than treating this arithmetic as a fixed repository price."
+    },
+    {
+      "question": "What does the $20 monthly SaaS equivalent represent?",
+      "answer": "It is a budgeting assumption for one managed team-AI subscription, not a verified first-party Trail Code hosted price; neither the repository facts nor the model-pricing snapshot supplies such a subscription fee. Replace that assumption with the actual per-seat quote during a build-versus-buy review. Include model usage, VM storage and snapshots, TLS, monitoring, backup retention, and administrator time on the self-hosted side so the comparison is not reduced to VM price alone."
+    },
+    {
+      "question": "Why publish only to loopback when GitHub webhooks need ingress?",
+      "answer": "The Docker publication 127.0.0.1:3000 prevents direct LAN or Internet exposure while preserving local health checks. Caddy terminates public TLS and forwards approved traffic to that loopback socket. Configure the release’s GitHub App authentication and webhook settings before opening the hostname, and restrict network access where practical. Caddy supplies transport security, not GitHub signature validation or application authorization; changing PORT also requires changing the Caddy upstream."
+    }
+  ]
+}
