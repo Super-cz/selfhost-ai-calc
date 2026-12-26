@@ -1,0 +1,156 @@
+{
+  "slug": "kordoc",
+  "title": "kordoc Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "chrisryugj/kordoc",
+  "repo_url": "https://github.com/chrisryugj/kordoc",
+  "category": "MCP Servers",
+  "updated_at": "2026-12-26",
+  "verified_version": "v4.26.16",
+  "stars_snapshot": 3411,
+  "license": "MIT",
+  "summary": "kordoc v4.26.16 is a Node.js/TypeScript engine for Korean HWP, HWPX, PDF, Office, and scanned-document conversion, with CLI, local MCP, and HTTP job-server interfaces. The repository supplies no official Dockerfile or Compose bundle, so this guide uses a transparent single-service Node 24 wrapper around the pinned npm release without inventing database, cache, or vector-store dependencies.",
+  "verdict_150w": "Self-host kordoc when Korean HWP/HWPX fidelity, document privacy, and local MCP or HTTP integration justify operating a stateful conversion service. For the constrained Compose profile, 2 GB RAM, 2 vCPUs, and 20 GB disk are a low-volume text-only floor: one worker, no OCR, and no promise of high concurrency. Choose 4 GB for OCR or image-heavy documents, and 8 GB before running the upstream default of two workers with 3,072 MB RSS guards. Occasional users should prefer the ChatGPT or Claude plugin or the local npx CLI instead of maintaining a VPS. No external PostgreSQL, Redis, vector database, or GPU is required; the queue uses embedded SQLite. The decisive trade-off is memory and backpressure, not installation. Large decoded images can trip a worker even while the host appears idle, while queued originals, retained results, logs, and backups consume disk. Persist /data, enforce bearer authentication through HTTPS, throttle producers on CAPACITY, and monitor worker restarts and host OOM events.",
+  "hardware_profile": {
+    "base_ram_gb": 2.0,
+    "per_10_users_ram_gb": 1.0,
+    "base_vcpu": 2,
+    "base_disk_gb": 20,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 1.2,
+      "database_cache": 0.0,
+      "vector_index": 0.0,
+      "os_headroom": 0.8
+    },
+    "saas_cloud_equivalent_usd_mo": 0.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  kordoc:\n    build:\n      context: .\n      dockerfile_inline: |\n        FROM node:24-bookworm-slim\n        RUN npm install --global kordoc@4.26.16 && npm cache clean --force\n        WORKDIR /data\n        RUN mkdir -p /data && chown node:node /data\n        USER node\n    # Linux host networking preserves kordoc's real default bind, 127.0.0.1:8787.\n    # No container port is published on a public interface.\n    network_mode: host\n    command: [\"kordoc\", \"serve\", \"--host\", \"127.0.0.1\", \"--port\", \"8787\", \"--data-dir\", \"/data\", \"--workers\", \"1\", \"--ocr-workers\", \"0\", \"--worker-heap-mb\", \"768\", \"--worker-rss-mb\", \"1024\"]\n    environment:\n      KORDOC_MODEL_CACHE: \"/data/model-cache\"\n      KORDOC_OFFLINE: \"1\"\n      KORDOC_ROOT: \"/data\"\n      KORDOC_SERVE_TOKEN: \"${KORDOC_SERVE_TOKEN:?set KORDOC_SERVE_TOKEN in .env}\"\n    volumes:\n      - kordoc_data:/data\n    restart: unless-stopped\n    init: true\n    cap_drop:\n      - ALL\n    security_opt:\n      - no-new-privileges:true\n    tmpfs:\n      - /tmp:size=256m,mode=1777\n    stop_grace_period: 15s\n\nvolumes:\n  kordoc_data:",
+    "default_port": 8787,
+    "container_service_name": "kordoc",
+    "env_vars": [
+      {
+        "name": "KORDOC_SERVE_TOKEN",
+        "default": "generate with openssl rand -base64 32",
+        "description": "Long random bearer token required by this Compose profile for proxied HTTP access; upstream mandates it for non-loopback binds, while setting it here also enforces authentication on loopback. Store it only in the permission-restricted .env file and send it as Authorization: Bearer.",
+        "required": true
+      },
+      {
+        "name": "KORDOC_OFFLINE",
+        "default": "1",
+        "description": "Disables kordoc external network communication; the HTTP workers also run offline and require OCR models to be installed beforehand.",
+        "required": false
+      },
+      {
+        "name": "KORDOC_MODEL_CACHE",
+        "default": "/data/model-cache",
+        "description": "Persistent cache for verified OCR and formula models; HTTP parsing workers receive this real upstream variable, and offline model imports therefore survive container replacement.",
+        "required": false
+      },
+      {
+        "name": "KORDOC_ROOT",
+        "default": "/data",
+        "description": "Restricts kordoc MCP filesystem access to the persistent data directory; keep it aligned with the mounted volume.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "kordoc.example.com {\n  reverse_proxy 127.0.0.1:8787 {\n    header_up Host 127.0.0.1\n  }\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Create a protected Linux Compose project",
+      "description": "Use a Linux Docker host because network_mode: host deliberately preserves kordoc's loopback-only default. Save the supplied compose_yaml verbatim as compose.yaml, then generate a high-entropy bearer token without committing it to source control.",
+      "commands": "mkdir -p ~/stacks/kordoc && cd ~/stacks/kordoc\numask 077\nprintf 'KORDOC_SERVE_TOKEN=%s\\n' \"$(openssl rand -base64 32)\" > .env\nchmod 600 .env\ndocker compose config --quiet"
+    },
+    {
+      "step_title": "2. Build the pinned runtime and start the server",
+      "description": "The inline Dockerfile installs exactly kordoc 4.26.16 on the official Node 24 image, satisfying the HTTP server's Node.js 24.15-or-newer requirement. Build before launch so npm or native dependency failures appear synchronously.",
+      "commands": "cd ~/stacks/kordoc\ndocker compose build --pull\ndocker compose up -d\ndocker compose ps\ndocker compose logs --tail=80 kordoc"
+    },
+    {
+      "step_title": "3. Verify with a real authenticated parse",
+      "description": "There is no assumed health route; an actual documented POST /v1/parse verifies the listener, bearer token, worker, and document engine together. Copy one of your HWPX files into the project as document.hwpx before running these commands.",
+      "commands": "cd ~/stacks/kordoc\nTOKEN=\"$(sed -n 's/^KORDOC_SERVE_TOKEN=//p' .env)\"\ntest -r ./document.hwpx\ncurl --fail-with-body -H \"Authorization: Bearer ${TOKEN}\" -H 'Content-Type: application/octet-stream' --data-binary @./document.hwpx 'http://127.0.0.1:8787/v1/parse?blocks=true' -o result.json\npython3 -c 'import json; r=json.load(open(\"result.json\")); print(r[\"fileType\"], len(r[\"markdown\"]), r[\"warnings\"])'"
+    },
+    {
+      "step_title": "4. Enable HTTPS and exercise the asynchronous queue",
+      "description": "Point kordoc.example.com at the host, save the supplied Caddyfile, and reload Caddy. The upstream Host rewrite is required by kordoc's proxy security model. Asynchronous submission returns HTTP 202 and a Location header for polling; retain the same idempotency key when retrying the same file.",
+      "commands": "sudo cp Caddyfile /etc/caddy/Caddyfile\nsudo caddy fmt --overwrite /etc/caddy/Caddyfile\nsudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy\nTOKEN=\"$(sed -n 's/^KORDOC_SERVE_TOKEN=//p' .env)\"\ncurl --fail-with-body -i -H \"Authorization: Bearer ${TOKEN}\" -H 'Content-Type: application/octet-stream' -H 'Idempotency-Key: document-42' --data-binary @./document.hwpx 'https://kordoc.example.com/v1/jobs' -o job-response.txt\ncat job-response.txt"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "HTTP 422 WORKER_MEMORY_LIMIT",
+      "cause": "A parsing worker crossed its V8 heap or process RSS ceiling. The supplied one-worker profile caps heap at 768 MB and RSS at 1,024 MB; dense tables, decoded images, and very large documents can exceed either even when the host still shows free memory.",
+      "fix_commands": "free -m\ndocker stats --no-stream\ndocker compose logs --tail=100 kordoc\n# After upgrading to 4 GB RAM, edit compose.yaml to use --worker-heap-mb 1536 and --worker-rss-mb 2048 with one worker.\ndocker compose up -d --force-recreate kordoc"
+    },
+    {
+      "error_signature": "HTTP 503 CAPACITY with Retry-After",
+      "cause": "Upload slots, pending-byte capacity, queue capacity, or retained-job capacity is exhausted. Defaults include four upload slots, 1,024 queued jobs, 512 MiB of pending originals, and bounded result retention; adding workers without adding RAM will worsen memory pressure.",
+      "fix_commands": "docker compose logs --tail=100 kordoc\nTOKEN=\"$(sed -n 's/^KORDOC_SERVE_TOKEN=//p' .env)\"\n# Retry the identical upload and key; curl honors server retry hints for transient 503 responses.\ncurl --fail-with-body --retry 6 --retry-delay 5 --retry-all-errors -H \"Authorization: Bearer ${TOKEN}\" -H 'Content-Type: application/octet-stream' -H 'Idempotency-Key: document-42' --data-binary @./document.hwpx 'http://127.0.0.1:8787/v1/jobs'"
+    },
+    {
+      "error_signature": "HTTP 503 RESULT_STORAGE_UNAVAILABLE",
+      "cause": "The files directory vanished or was replaced while job records remain. kordoc deliberately preserves those records until the original storage returns; restoring only the database or mounting a fresh empty volume does not reconstruct results.",
+      "fix_commands": "docker compose exec kordoc ls -ld /data /data/files\ndocker compose stop kordoc\ndocker volume inspect kordoc_kordoc_data\n# Restore the matching job records and files/ directory from the same backup into kordoc_data.\ndocker compose start kordoc\ndocker compose logs --tail=80 kordoc"
+    },
+    {
+      "error_signature": "RESULT_STORAGE_FAILED",
+      "cause": "The server retried result writes three times at one-second intervals but still lacked disk space, inodes, or available file descriptors. A full Docker volume can therefore turn successful parsing into failed jobs and eventually block new uploads.",
+      "fix_commands": "df -h /var/lib/docker\ndf -i /var/lib/docker\ndocker system df\ndocker compose exec kordoc df -h /data\n# Delete already retrieved jobs through DELETE /v1/jobs/{id}, or expand the Docker filesystem before retrying.\nulimit -n\ndocker compose restart kordoc"
+    },
+    {
+      "error_signature": "HTTP 401 followed by HTTP 429 behind Caddy",
+      "cause": "The bearer token is absent or incorrect. After four delayed authentication failures from one address, kordoc rate-limits that address; because proxy traffic shares the proxy source address, repeated bad credentials can affect other clients.",
+      "fix_commands": "cd ~/stacks/kordoc\nTOKEN=\"$(sed -n 's/^KORDOC_SERVE_TOKEN=//p' .env)\"\n# Wait for the advertised Retry-After interval, then test the corrected credential.\ncurl --fail-with-body -H \"Authorization: Bearer ${TOKEN}\" -H 'Content-Type: application/octet-stream' --data-binary @./document.hwpx 'http://127.0.0.1:8787/v1/parse'\nsudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy"
+    },
+    {
+      "error_signature": "HTTP 409 for a reused Idempotency-Key",
+      "cause": "An idempotency key identifies both the original file and options during retention. Reusing that key with different content is rejected rather than silently overwriting or duplicating the original job.",
+      "fix_commands": "TOKEN=\"$(sed -n 's/^KORDOC_SERVE_TOKEN=//p' .env)\"\nNEW_KEY=\"$(openssl rand -hex 16)\"\ncurl --fail-with-body -i -H \"Authorization: Bearer ${TOKEN}\" -H 'Content-Type: application/octet-stream' -H \"Idempotency-Key: ${NEW_KEY}\" --data-binary @./document.hwpx 'http://127.0.0.1:8787/v1/jobs'"
+    },
+    {
+      "error_signature": "OCR_DISABLED or HTTP 400 for a new OCR request",
+      "cause": "The sizing template intentionally starts with --ocr-workers 0. Enabling OCR without preinstalling supported models for the same operating account is insufficient because server workers run offline; restarting with zero OCR workers also fails recovered OCR jobs.",
+      "fix_commands": "docker compose exec kordoc kordoc serve --help\n# Install the supported OCR model as the container's node user, change --ocr-workers 0 to --ocr-workers 1, and allow at least 4 GB host RAM.\ndocker compose up -d --force-recreate kordoc\ndocker compose logs --tail=100 kordoc"
+    }
+  ],
+  "architecture_notes": "kordoc is not a conventional database-backed AI platform. The HTTP parent accepts uploads and supervises separate Node.js parsing workers; MCP normally runs as a local stdio process. There is no PostgreSQL, Redis, MinIO, vector store, or embedded LLM in the supplied repository evidence. Consequently database_cache and vector_index are zero, while app_core covers the parent plus one constrained worker. Browser-based rendering and OCR or image conversion are optional workload multipliers, not reasons to add a GPU.\n\nThe defaults matter more than idle RSS. Two parsing workers are provided, each with a 2,048 MB V8 heap limit and 3,072 MB RSS guard. Those are ceilings, not reservations, but a host must survive simultaneous growth: workers multiplied by RSS ceiling, plus parent, page cache, and OS. Run the defaults on 8 GB. The Compose profile deliberately selects one worker, a 768 MB heap, and a 1,024 MB RSS ceiling, making 2 GB viable for modest text workloads. OCR is disabled there. Use 4 GB when enabling OCR or complex rendering, and increase both worker limits together for huge files.\n\nPersistence lives under --data-dir, mapped to /data here: job records, originals, results, and idempotency state must be backed up as one consistent set. Only one server may use that directory. The queue has four upload slots, up to 1,024 jobs, 50 MiB per upload, 512 MiB pending originals, 512 MiB retained results, and normally 24-hour completion retention. These limits bound disk, not RAM: large decoded images and document object graphs still spike CPU and memory.\n\nPrefer WORKER_MEMORY_LIMIT over a kernel OOM. If workers exceed their guard, kordoc kills and replaces them; if host memory is exhausted, the kernel can kill the parent and damage availability. Leave OS headroom, avoid swap as a sizing strategy, watch docker stats and kernel logs, and throttle producers on CAPACITY. Graceful shutdown returns active work to the queue but only waits five seconds for cleanup.",
+  "faqs": [
+    {
+      "question": "Is this Compose template an official kordoc deployment artifact?",
+      "answer": "No. The inspected release has no Dockerfile or Compose file. This is a deliberately small wrapper around the official Node 24 image and the pinned kordoc npm package, not an invented multi-service topology. Linux host networking preserves the documented 127.0.0.1:8787 default without guessing unsupported host or port flags. The general CLI supports Node.js 20+, but kordoc serve requires Node.js 24.15+."
+    },
+    {
+      "question": "Why does the calculator show 2 GB RAM while the default server needs 8 GB?",
+      "answer": "The calculator matches the supplied constrained profile: one worker, 768 MB V8 heap, 1,024 MB RSS ceiling, no OCR, and 0.8 GB reserved for the operating system. Upstream instead starts two workers with 2,048 MB heap and 3,072 MB RSS limits each. Those limits are not idle allocations, but two simultaneous large parses can approach 6 GB before the parent and OS, so 8 GB is the defensible default-configuration tier."
+    },
+    {
+      "question": "How do the MCP server and HTTP API deployment models differ?",
+      "answer": "For a desktop agent, the documented integration is local stdio: configure the client to run npx -y kordoc@4.26.16 mcp and restart that client. This Compose stack instead runs kordoc serve and exposes the documented /v1/parse and /v1/jobs HTTP interfaces. It does not magically convert stdio MCP into a remote MCP transport. Use the HTTP API for service integration, or run the MCP process beside each agent."
+    },
+    {
+      "question": "What exactly must be backed up, and are completed jobs permanent?",
+      "answer": "Back up the entire /data volume, including job records and files/, at one consistent point in time; restoring only half breaks idempotency and result lookup. Completed records and keys normally expire after 24 hours, results are capped at 512 MiB, and at most 2,048 jobs are retained by default. This is a processing queue, not a document archive. Export required Markdown or HWPX output to independent durable storage."
+    },
+    {
+      "question": "Does kordoc require a GPU or a locally hosted LLM?",
+      "answer": "Neither is required for kordoc itself. Parsing, HWPX generation, OCR, and rendering run on CPU; a GPU becomes relevant only if your separate agent or MCP client hosts a local model. The listed VRAM tiers apply to that optional external model runtime, not to this container. Do not add model memory to app_core: run the model separately and size its KV cache, context length, and concurrency independently."
+    },
+    {
+      "question": "Why is the managed SaaS equivalent listed as zero dollars?",
+      "answer": "No first-party hosted kordoc service or managed price was supplied, so assigning a nonexistent subscription price would be misleading; zero means no verified comparator, not zero operating cost. Budget the VPS, backups, and your agent's model usage separately. For scale only, the supplied OpenRouter snapshot lists Llama 3.1 8B Instruct at $0.02 per million input tokens and $0.04 per million output tokens; kordoc does not itself consume those tokens."
+    },
+    {
+      "question": "Why can a browser request receive HTTP 403 even with a valid token?",
+      "answer": "kordoc rejects requests containing an Origin header as part of its HTTP security model. Use a server-to-server client such as curl or a backend SDK rather than browser fetch, and keep the documented Caddy upstream Host rewrite to 127.0.0.1. Do not expose port 8787 publicly to bypass the proxy: that defeats loopback isolation and makes bearer-token rate limiting harder to operate safely."
+    }
+  ]
+}
