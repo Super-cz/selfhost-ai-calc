@@ -1,0 +1,169 @@
+{
+  "slug": "ffmpeg-skill",
+  "title": "FFmpeg Skill Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "kajisho5/ffmpeg-skill",
+  "repo_url": "https://github.com/kajisho5/ffmpeg-skill",
+  "category": "MCP Servers",
+  "updated_at": "2026-12-26",
+  "verified_version": "v5.5.1",
+  "stars_snapshot": 18753,
+  "license": "MIT",
+  "summary": "ffmpeg-skill v5.5.1 is a Rust CLI and stdio MCP server that turns agent instructions into local FFmpeg edits, with an optional 250 MB Whisper small speech model for captions and filler-word removal. It runs no database, vector store, queue, API server, or cloud dependency; the sizing problem is transient codec, filter, and speech memory plus scratch storage, not always-on web infrastructure.",
+  "verdict_150w": "Self-host ffmpeg-skill when footage must remain local, edits should be repeatable through an agent, and a separate rendering account is unnecessary; it is a Rust CLI with stdio MCP, not a web service. For one 1080p workflow using optional Whisper small, start with 4 GB RAM, 4 vCPUs, and 40 GB of NVMe before media. Short basic edits may fit 2 GB, while 4K or concurrent renders warrant 8–16 GB after measuring peak RSS. Prefer the documented npx installer on Claude Code, Cursor, or Codex workstations; use the supplied Compose wrapper only for controlled automation. Use managed video infrastructure for browser collaboration, durable queues, or elastic bursts; do not expect a remote MCP endpoint here. These are conservative engineering starting points, not upstream guarantees. The main trade-off is owning CPU contention, memory spikes, scratch capacity, and job serialization: upstream supplies no HTTP listener, queue, or multi-tenant control plane, and port 8080 serves only the optional Caddy media preview.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 8.0,
+    "base_vcpu": 4,
+    "base_disk_gb": 40,
+    "requires_gpu": false,
+    "optional_local_llm": false,
+    "gpu_vram_tiers": {
+      "7b_q4": 0,
+      "14b_q4": 0,
+      "32b_q4": 0,
+      "70b_q4": 0
+    },
+    "memory_breakdown_gb": {
+      "app_core": 2.5,
+      "database_cache": 0.0,
+      "vector_index": 0.0,
+      "os_headroom": 1.5
+    },
+    "saas_cloud_equivalent_usd_mo": 0.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "# Optional downstream wrapper for v5.5.1; upstream ships no Dockerfile,\n# Compose file, container image, or TCP listener. Prefer native npx setup\n# for interactive desktop agents. Save this as compose.yaml in the clone.\n# Only FFMPEG_SKILL_ROOTS is an upstream application setting. MEDIA_DIR,\n# CPU_LIMIT, MEMORY_LIMIT, and PREVIEW_PORT belong to this wrapper.\nservices:\n  ffmpeg-skill:\n    build:\n      context: .\n      dockerfile_inline: |\n        FROM rust:1-bookworm AS build\n        WORKDIR /src\n        COPY . .\n        RUN cargo install --path . --locked --profile dist --root /usr/local\n\n        FROM debian:bookworm-slim\n        RUN apt-get update \\\n            && apt-get install -y --no-install-recommends ffmpeg ca-certificates \\\n            && rm -rf /var/lib/apt/lists/* \\\n            && useradd --create-home --uid 1000 --shell /bin/sh ffskill\n        COPY --from=build /usr/local/bin/ffmpeg-skill /usr/local/bin/ffmpeg-skill\n        USER ffskill\n        WORKDIR /work\n    image: local/ffmpeg-skill:5.5.1\n    command: [\"sleep\", \"infinity\"]\n    init: true\n    restart: unless-stopped\n    environment:\n      HOME: /home/ffskill\n      FFMPEG_SKILL_ROOTS: ${FFMPEG_SKILL_ROOTS:-/work}\n    volumes:\n      - ${MEDIA_DIR:-./media}:/work\n      - ffskill_home:/home/ffskill\n    cpus: ${CPU_LIMIT:-4}\n    mem_limit: ${MEMORY_LIMIT:-4g}\n    pids_limit: 256\n    security_opt:\n      - no-new-privileges:true\n    healthcheck:\n      test: [\"CMD\", \"ffmpeg-skill\", \"--help\"]\n      interval: 30s\n      timeout: 10s\n      retries: 3\n      start_period: 10s\n\n  preview:\n    image: caddy:2-alpine\n    profiles: [\"preview\"]\n    restart: unless-stopped\n    command: [\"caddy\", \"file-server\", \"--root\", \"/srv\", \"--listen\", \":80\", \"--browse\"]\n    ports:\n      - \"127.0.0.1:${PREVIEW_PORT:-8080}:80\"\n    volumes:\n      - ${MEDIA_DIR:-./media}:/srv:ro\n    security_opt:\n      - no-new-privileges:true\n    depends_on:\n      - ffmpeg-skill\n\nvolumes:\n  ffskill_home:",
+    "default_port": 8080,
+    "container_service_name": "ffmpeg-skill",
+    "env_vars": [
+      {
+        "name": "FFMPEG_SKILL_ROOTS",
+        "default": "/work",
+        "description": "Upstream-documented allowlist of directories the MCP tools may read and write. The wrapper supplies /work by default; upstream permits omitting it to allow all directories.",
+        "required": false
+      },
+      {
+        "name": "MEDIA_DIR",
+        "default": "./media",
+        "description": "Wrapper-only host directory bind-mounted at /work for inputs, rendered clips, and review images; use an absolute path in .env for reliable client launches.",
+        "required": false
+      },
+      {
+        "name": "CPU_LIMIT",
+        "default": "4",
+        "description": "Wrapper-only Compose CPU quota for the editing container; reduce concurrency before raising this above the host's available capacity.",
+        "required": false
+      },
+      {
+        "name": "MEMORY_LIMIT",
+        "default": "4g",
+        "description": "Wrapper-only cgroup ceiling for one containerized editing environment; raise it only after measuring peak render RSS and confirming host headroom.",
+        "required": false
+      },
+      {
+        "name": "PREVIEW_PORT",
+        "default": "8080",
+        "description": "Wrapper-only loopback port for the optional Caddy static media preview, never an ffmpeg-skill API or MCP port; keep the host Caddy target identical.",
+        "required": false
+      },
+      {
+        "name": "MEDIA_BASIC_AUTH_HASH",
+        "default": "",
+        "description": "Caddy-preview-only bcrypt hash, not an upstream application variable; generate it with caddy hash-password before public exposure and never use a plaintext password.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "# Optional public gateway for the static preview profile only.\n# Do not route MCP traffic here: ffmpeg-skill MCP is stdio, not HTTP.\n# Run this Caddy instance on the Docker host, not inside another container.\n# Keep the target port identical to PREVIEW_PORT; both default to 8080.\nmedia.example.com {\n  basic_auth {\n    reviewer {$MEDIA_BASIC_AUTH_HASH}\n  }\n  reverse_proxy 127.0.0.1:8080\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Use the native installer for an interactive agent workstation",
+      "description": "This is the upstream-supported path and avoids container path mapping. The first command installs the agent skill and obtains FFmpeg when missing. Run the second command once only if automatic captions or filler-word removal needs the built-in 250 MB Whisper small listener.",
+      "commands": "npx -y ffmpeg-skill@5.5.1 setup\nnpx -y ffmpeg-skill@5.5.1 setup speech\nnpx -y ffmpeg-skill@5.5.1 edit --help"
+    },
+    {
+      "step_title": "2. Prepare the optional pinned container environment",
+      "description": "Clone the verified release and create a dedicated media directory. The .dockerignore prevents source history and large renders from being copied into every build context. The container runs as UID 1000, so grant that account access only to the dedicated media directory.",
+      "commands": "git clone https://github.com/kajisho5/ffmpeg-skill.git\ncd ffmpeg-skill\ngit checkout v5.5.1\ninstall -d -m 0775 media\nprintf '%s\\n' '.git' 'media' > .dockerignore\nprintf 'MEDIA_DIR=%s\\nFFMPEG_SKILL_ROOTS=/work\\nMEMORY_LIMIT=4g\\nCPU_LIMIT=4\\nPREVIEW_PORT=8080\\n' \"$PWD/media\" > .env\nsudo chown 1000:1000 media\n# Save docker_compose_template.compose_yaml as compose.yaml in this directory."
+    },
+    {
+      "step_title": "3. Build and verify the Rust and FFmpeg runtime",
+      "description": "Build from the release's Cargo.lock rather than pulling an unverified application image. The long-lived container is only an execution environment for docker compose exec; it is not an HTTP daemon. Confirm both the editing CLI and codec runtime before connecting an agent.",
+      "commands": "docker compose build --pull ffmpeg-skill\ndocker compose up -d ffmpeg-skill\ndocker compose ps\ndocker compose exec -T ffmpeg-skill ffmpeg-skill edit --help\ndocker compose exec -T ffmpeg-skill ffmpeg -version"
+    },
+    {
+      "step_title": "4. Run a reproducible render smoke test",
+      "description": "Generate a three-second local test clip, perform a short loudness-normalized edit, and inspect the resulting file. This validates write permissions, codecs, filter execution, and output persistence without requiring personal footage.",
+      "commands": "docker compose exec -T ffmpeg-skill ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30 -f lavfi -i sine=frequency=1000:sample_rate=48000 -t 3 -c:v libx264 -pix_fmt yuv420p -c:a aac -y /work/input.mp4\ndocker compose exec -T ffmpeg-skill ffmpeg-skill edit /work/input.mp4 -o /work/output.mp4 --from 0:00 --to 0:02 --lufs -14\ndocker compose exec -T ffmpeg-skill ffprobe -v error -show_entries format=duration,size -of json /work/output.mp4\nls -lh media/output.mp4"
+    },
+    {
+      "step_title": "5. Connect stdio MCP and optionally preview generated media",
+      "description": "Copy the printed mcpServers JSON into the client configuration, keeping the execution container running. The -T flag is essential because MCP uses stdio. Optionally start the read-only preview profile and test it over loopback; do not expose it publicly without TLS, basic authentication, and an authorization review of the media directory.",
+      "commands": "printf '{\"mcpServers\":{\"ffmpeg-skill\":{\"command\":\"docker\",\"args\":[\"compose\",\"--project-directory\",\"%s\",\"exec\",\"-T\",\"ffmpeg-skill\",\"ffmpeg-skill\",\"mcp\"]}}}\\n' \"$PWD\"\ndocker compose --profile preview up -d preview\ncurl -I http://127.0.0.1:8080/output.mp4"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "exec ffmpeg-skill: executable file not found in $PATH",
+      "cause": "The runtime stage lacks the compiled binary, a custom image overrode PATH, or the Cargo build did not install the expected executable into /usr/local/bin.",
+      "fix_commands": "docker compose build --no-cache ffmpeg-skill\ndocker compose up -d --force-recreate ffmpeg-skill\ndocker compose exec -T ffmpeg-skill sh -lc 'echo \"$PATH\"; command -v ffmpeg-skill; ffmpeg-skill edit --help'"
+    },
+    {
+      "error_signature": "ffmpeg: command not found",
+      "cause": "FFmpeg is absent from a native host or a customized container runtime. The npm launcher and Rust binary do not make every custom base image contain FFmpeg automatically.",
+      "fix_commands": "# Native Debian/Ubuntu installation:\nsudo apt-get update && sudo apt-get install -y ffmpeg\nffmpeg -version\n# For the supplied wrapper, retain the ffmpeg apt package in dockerfile_inline and rebuild:\ndocker compose build --no-cache ffmpeg-skill"
+    },
+    {
+      "error_signature": "/work/input.mp4: Permission denied",
+      "cause": "The UID 1000 container user cannot read or write the host bind mount, or MEDIA_DIR points at a directory with different ownership. The configured /work mount and FFMPEG_SKILL_ROOTS allowlist must cover the same media path.",
+      "fix_commands": "docker compose exec -T ffmpeg-skill sh -lc 'id; printf \"%s\\n\" \"$FFMPEG_SKILL_ROOTS\"; ls -ld /work; ls -l /work/input.mp4'\nsudo chown 1000:1000 ./media\nsudo chmod 0775 ./media\ndocker compose restart ffmpeg-skill"
+    },
+    {
+      "error_signature": "Killed (exit code 137, OOMKilled=true)",
+      "cause": "A 4K filter graph, speech analysis, or overlapping renders exceeded the host or cgroup memory limit. RAM-backed temporary directories can make the same condition worse.",
+      "fix_commands": "docker inspect $(docker compose ps -q ffmpeg-skill) --format '{{.State.OOMKilled}} {{.State.ExitCode}}'\nfree -h\ndocker stats --no-stream\n# Stop other render callers, set MEMORY_LIMIT=8g on a host with enough free RAM, then recreate:\ndocker compose up -d --force-recreate ffmpeg-skill"
+    },
+    {
+      "error_signature": "No space left on device",
+      "cause": "Source footage, generated clips, review images, temporary intermediates, or Docker build layers filled the media or container filesystem.",
+      "fix_commands": "df -h\ndocker system df\ndu -sh ./media/*\n# Remove the disposable smoke-test outputs created by this guide and reclaim build cache:\nrm -f ./media/input.mp4 ./media/output.mp4\ndocker builder prune -f"
+    },
+    {
+      "error_signature": "MCP error: Connection closed",
+      "cause": "The client used HTTP instead of stdio, allocated a terminal, omitted the exec subcommand, or started MCP before the execution container was running. There is no native MCP TCP endpoint to proxy.",
+      "fix_commands": "docker compose up -d ffmpeg-skill\ndocker compose ps ffmpeg-skill\ndocker compose exec -T ffmpeg-skill ffmpeg-skill edit --help\n# Client args must include: compose --project-directory /absolute/clone exec -T ffmpeg-skill ffmpeg-skill mcp"
+    },
+    {
+      "error_signature": "curl: (7) Failed to connect to 127.0.0.1 port 8080",
+      "cause": "The optional preview profile is not running, PREVIEW_PORT was changed, or another service already occupied the loopback port. This does not indicate an MCP failure.",
+      "fix_commands": "docker compose --profile preview up -d preview\ndocker compose --profile preview ps\ndocker compose --profile preview logs --tail=80 preview\n# If changing PREVIEW_PORT in .env, recreate the preview and curl that same port."
+    }
+  ],
+  "architecture_notes": "At rest, ffmpeg-skill has no database, Redis cache, vector index, embedded model server, or background queue. The Rust executable dispatches FFmpeg and optional speech tooling; the MCP interface uses standard input/output. Consequently, idle RSS is small, while app_core in the sizing profile reserves transient working space rather than claiming a fixed daemon footprint. Whisper small is a 250 MB download, but model runtime, decoded audio, and analysis buffers require additional memory. The 4 GB baseline assigns 2.5 GB to one active edit and 1.5 GB to the kernel, filesystem cache, and ordinary user-space headroom.\n\nEncoding is usually CPU-bound. Scaling, reframing, captions, compositing, and loudness analysis add filter-graph buffers and may decode overlapping segments. A 3840×2160 RGBA frame is roughly 33 MB before multiple buffered frames and intermediate surfaces, so 4K concurrency multiplies RSS quickly. Hardware acceleration is not automatic: it depends on the installed FFmpeg build, device access, and codec/filter compatibility. Treat GPU sizing as unnecessary for the default CPU path.\n\nThere is no durable internal job queue. Each agent or caller can start another process, so ten passive users cost little, but ten simultaneous renders can exhaust RAM and CPU. Serialize jobs with an external scheduler or semaphore, then raise limits only after measuring docker stats and actual output duration. The per-10-users increment assumes a small interactive team with roughly two or three overlapping 1080p jobs, not ten simultaneous 4K renders.\n\nPersistence is deliberately simple: source media, generated clips, review images, and any temporary artifacts live on the media bind mount; the named home volume retains speech assets and configuration. Back up valuable media and deployment files, not container layers. Keep several times the largest job's input size free for outputs and intermediates. OOM kills typically appear as exit 137 during 4K filtering, automatic captions, or overlapping renders. Adding swap may prevent a kill but can make encodes extremely slow; reduce concurrency or increase RAM instead. Avoid RAM-backed temporary directories because they steal the same headroom FFmpeg needs.\n\nThese resource figures are planning envelopes, not published upstream minima; confirm them with representative footage before production. Concrete failures follow that model. Exit 137 or an unresponsive host can mean overlapping decoders, filters, or speech analysis exhausted RAM, while a cgroup limit can kill the editor without disturbing other containers. Sustained CPU saturation lengthens renders and can starve the agent launching MCP; cap concurrency rather than treating throughput as a network problem. ENOSPC during an encode can leave a truncated output even when the source is intact, so regard completion as unverified until ffprobe and the tool's own checks succeed. Stopping or recreating the execution container breaks active stdio MCP sessions even if port 8080 continues to answer. The --help healthcheck proves only that the binary starts; it does not prove codec support, speech-model availability, bind-mount writability, or free scratch space. Changing PREVIEW_PORT without updating the host Caddy target produces gateway failures, and bind-mounting a broad directory can expose unrelated files through the preview. Keep preview loopback-only by default, and alert on low disk space, OOM events, abnormal render latency, container restarts, and failed output validation.",
+  "faqs": [
+    {
+      "question": "Does upstream provide an official Docker image, Compose stack, or HTTP port?",
+      "answer": "No. The supplied repository evidence contains no Dockerfile or Compose file, and the documented MCP launcher uses npx with stdio. The Compose definition here is an optional downstream build wrapper around the real Cargo project and FFmpeg dependency. Its port 8080 belongs only to the optional Caddy static preview profile; ffmpeg-skill itself exposes no HTTP API."
+    },
+    {
+      "question": "Does ffmpeg-skill require a GPU or a locally hosted LLM?",
+      "answer": "No. The default processing path is local FFmpeg plus optional Whisper small speech analysis, and no GPU is required. The zero VRAM tiers are intentional because this repository does not bundle 7B, 14B, 32B, or 70B language models. A separate local agent runtime needs its own GPU sizing. FFmpeg hardware acceleration is possible only with compatible devices, codec builds, filters, and explicit configuration."
+    },
+    {
+      "question": "How much RAM and disk should a 4K or multi-user deployment reserve?",
+      "answer": "Start at 8 GB for one measured 4K workflow and 16 GB for a small concurrent team, then adjust from peak RSS rather than video duration alone. Four vCPUs are a sensible baseline, but filter complexity and codec settings determine throughput. Reserve 40 GB before media and keep several times the largest job's input size available for outputs and intermediates. Serialize heavy jobs when free memory falls below the next job's working set."
+    },
+    {
+      "question": "What data must be backed up, and what can be recreated?",
+      "answer": "Back up original footage, valuable rendered clips, review images, the Compose definition, and .env. The named home volume can preserve downloaded speech assets and local configuration, but the 250 MB Whisper small asset can be downloaded again if your recovery procedure permits it. Container images and build cache are disposable. There is no PostgreSQL, Redis, or vector database snapshot to coordinate."
+    },
+    {
+      "question": "Why is the managed SaaS equivalent listed as zero dollars per month?",
+      "answer": "The repository has no bundled SaaS control plane or required subscription, so a nonzero monthly equivalence would invent a comparison without provider and render-volume evidence. Zero does not mean hosted agents, storage, egress, or third-party video processing are free. Price those separately from actual usage. The direct self-hosting benefit here is local media handling and avoidance of a separate rendering control plane, not elimination of every agent cost."
+    },
+    {
+      "question": "Can Caddy expose the MCP server to remote agents?",
+      "answer": "Not with the supplied architecture. MCP here is a stdio process launched by the client, while Caddy reverse proxies HTTP traffic. Keep the client on the same execution environment and launch it through docker compose exec -T, or use the documented native npx command. The Caddy example proxies only generated static media and requires a bcrypt basic-auth hash before public exposure; it never converts stdio MCP into a remote service."
+    }
+  ]
+}
