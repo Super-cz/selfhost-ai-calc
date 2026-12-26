@@ -7,7 +7,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 
 ---
 
-## Verified Self-Hosting Sizing Matrix (24 Tools)
+## Verified Self-Hosting Sizing Matrix (25 Tools)
 
 | Tool Calculator | Category | Min RAM | Base CPU | GPU Needed | Cheapest Matched Host | Interactive Tool |
 | :--- | :--- | ---: | ---: | :--- | :--- | :--- |
@@ -25,6 +25,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 | [`arcreel`](https://super-cz.github.io/selfhost-ai-calc/tools/arcreel/) | AI Agents | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/arcreel/) |
 | [`skillhub`](https://super-cz.github.io/selfhost-ai-calc/tools/skillhub/) | AI Agents | 8.0 GB | 4 vCPU | Optional | $8.49/mo (Hetzner CX32) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/skillhub/) |
 | [`thesvg`](https://super-cz.github.io/selfhost-ai-calc/tools/thesvg/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/thesvg/) |
+| [`kordoc`](https://super-cz.github.io/selfhost-ai-calc/tools/kordoc/) | MCP Servers | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/kordoc/) |
 | [`gortex`](https://super-cz.github.io/selfhost-ai-calc/tools/gortex/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/gortex/) |
 | [`memory-os`](https://super-cz.github.io/selfhost-ai-calc/tools/memory-os/) | RAG & Vector DB | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/memory-os/) |
 | [`crucible`](https://super-cz.github.io/selfhost-ai-calc/tools/crucible/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/crucible/) |
