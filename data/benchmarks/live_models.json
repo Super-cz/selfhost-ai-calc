@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-25T06:51:26+00:00",
+  "updated_at": "2026-12-26T06:31:46+00:00",
   "probe_origin": "US Runner (GitHub Actions / Direct HTTPS)",
   "provider_probes": [
     {
@@ -8,7 +8,7 @@
       "region_hint": "US-Anycast (Cloudflare)",
       "http_status": 200,
       "reachable": true,
-      "us_probe_latency_ms": 70.8
+      "us_probe_latency_ms": 57.0
     },
     {
       "provider": "Groq",
@@ -16,7 +16,7 @@
       "region_hint": "US-West / Global Edge",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 157.1
+      "us_probe_latency_ms": 121.0
     },
     {
       "provider": "Together AI",
@@ -24,7 +24,7 @@
       "region_hint": "US-West",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 172.3
+      "us_probe_latency_ms": 123.4
     },
     {
       "provider": "Fireworks AI",
@@ -32,7 +32,7 @@
       "region_hint": "US-Multi",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 97.3
+      "us_probe_latency_ms": 106.6
     },
     {
       "provider": "Anthropic",
@@ -40,7 +40,7 @@
       "region_hint": "US-East / Edge",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 156.4
+      "us_probe_latency_ms": 45.4
     },
     {
       "provider": "OpenAI",
@@ -48,7 +48,7 @@
       "region_hint": "US-Multi",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 129.1
+      "us_probe_latency_ms": 118.2
     }
   ],
   "model_count": 30,
@@ -71,6 +71,16 @@
       "input_per_1m_usd": 0.029,
       "output_per_1m_usd": 0.03,
       "blended_per_1m_usd": 0.0293,
+      "is_open_weight": true
+    },
+    {
+      "id": "deepseek/deepseek-v4.1-flash-1214",
+      "name": "DeepSeek: DeepSeek V4.1 Flash 1214",
+      "provider": "deepseek",
+      "context_length": 1048576,
+      "input_per_1m_usd": 0.02,
+      "output_per_1m_usd": 0.1,
+      "blended_per_1m_usd": 0.04,
       "is_open_weight": true
     },
     {
@@ -134,6 +144,16 @@
       "is_open_weight": true
     },
     {
+      "id": "deepseek/deepseek-v4.1-flash-1214:batch",
+      "name": "DeepSeek: DeepSeek V4.1 Flash 1214 (batch)",
+      "provider": "deepseek",
+      "context_length": 1048576,
+      "input_per_1m_usd": 0.026,
+      "output_per_1m_usd": 0.151,
+      "blended_per_1m_usd": 0.0572,
+      "is_open_weight": true
+    },
+    {
       "id": "mistralai/mistral-small-24b-instruct-2501",
       "name": "Mistral: Mistral Small 3",
       "provider": "mistralai",
@@ -144,16 +164,6 @@
       "is_open_weight": true
     },
     {
-      "id": "deepseek/deepseek-v4.1-flash-1214:batch",
-      "name": "DeepSeek: DeepSeek V4.1 Flash 1214 (batch)",
-      "provider": "deepseek",
-      "context_length": 1048576,
-      "input_per_1m_usd": 0.027,
-      "output_per_1m_usd": 0.159,
-      "blended_per_1m_usd": 0.06,
-      "is_open_weight": true
-    },
-    {
       "id": "mistralai/mistral-5-nano",
       "name": "Mistral: Mistral 5 Nano",
       "provider": "mistralai",
@@ -161,16 +171,6 @@
       "input_per_1m_usd": 0.042,
       "output_per_1m_usd": 0.12,
       "blended_per_1m_usd": 0.0615,
-      "is_open_weight": true
-    },
-    {
-      "id": "deepseek/deepseek-v4.1-flash-1214",
-      "name": "DeepSeek: DeepSeek V4.1 Flash 1214",
-      "provider": "deepseek",
-      "context_length": 1048576,
-      "input_per_1m_usd": 0.013,
-      "output_per_1m_usd": 0.21,
-      "blended_per_1m_usd": 0.0622,
       "is_open_weight": true
     },
     {
