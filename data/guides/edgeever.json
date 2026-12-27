@@ -1,0 +1,157 @@
+{
+  "slug": "edgeever",
+  "title": "EdgeEver Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "tianma-if/edgeever",
+  "repo_url": "https://github.com/tianma-if/edgeever",
+  "category": "AI Agents",
+  "updated_at": "2026-12-27",
+  "verified_version": "v2.77.0",
+  "stars_snapshot": 4688,
+  "license": "AGPL-3.0",
+  "summary": "EdgeEver v2.77.0 is an AGPL-3.0 AI-native notes and knowledge workspace whose official Docker image runs a single Bun 1.3.14 process, serves the web application on port 8787, and persists state in /data. The supplied Compose deployment requires no PostgreSQL, Redis, MinIO, separate vector database, or GPU; AI features can use an OpenAI-compatible provider, making a hardened 2 vCPU and 2 GB RAM VPS the practical starting point.",
+  "verdict_150w": "Self-host EdgeEver when direct control of notes, attachments, authentication, and MCP access justifies operating TLS, monitoring, backups, and upgrades. Start a small, low-concurrency Docker deployment at 2 vCPUs, 2 GB RAM, and 25 GB SSD; these are planning floors, not benchmarked guarantees. Move to 4 GB when imports, connector synchronization, and AI requests overlap, and give any local model server a separate resource budget. Prefer the Cloudflare deployment when avoiding server maintenance matters more than controlling the host; do not treat the forthcoming EdgeEver Cloud as an available managed alternative yet. The decisive trade-off is blast radius: one Bun container serves the application, while /data holds irreplaceable state. A process crash interrupts web, API, and MCP access together; disk exhaustion or an inconsistent volume copy can lose work. Keep port 8787 behind Caddy, alert on /api/health and restart loops, stop writes for backups, copy archives off-host, and rehearse restoration regularly. A replaceable container is not a backup strategy.",
+  "hardware_profile": {
+    "base_ram_gb": 2.0,
+    "per_10_users_ram_gb": 0.5,
+    "base_vcpu": 2,
+    "base_disk_gb": 25,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 0.85,
+      "database_cache": 0.25,
+      "vector_index": 0.0,
+      "os_headroom": 0.9
+    },
+    "saas_cloud_equivalent_usd_mo": 10.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  edgeever:\n    image: \"${EDGE_EVER_IMAGE:-ghcr.io/tianma-if/edgeever}:${EDGE_EVER_VERSION:-v2.77.0}\"\n    restart: unless-stopped\n    init: true\n    ports:\n      - \"127.0.0.1:${EDGE_EVER_PORT:-8787}:8787\"\n    environment:\n      EDGE_EVER_AUTH_USERNAME: \"${EDGE_EVER_AUTH_USERNAME:-admin}\"\n      EDGE_EVER_AUTH_PASSWORD: \"${EDGE_EVER_AUTH_PASSWORD:?Set EDGE_EVER_AUTH_PASSWORD before starting EdgeEver}\"\n      EDGE_EVER_CONTAINER_IMAGE: \"${EDGE_EVER_IMAGE:-ghcr.io/tianma-if/edgeever}\"\n      EDGE_EVER_DATA_DIR: \"/data\"\n    volumes:\n      - edgeever-data:/data\n    security_opt:\n      - no-new-privileges:true\n    cap_drop:\n      - ALL\n    stop_grace_period: 30s\n\nvolumes:\n  edgeever-data:\n",
+    "default_port": 8787,
+    "container_service_name": "edgeever",
+    "env_vars": [
+      {
+        "name": "EDGE_EVER_VERSION",
+        "default": "v2.77.0",
+        "description": "Release tag appended to the GHCR image name. The template pins v2.77.0 instead of upstream's moving latest default; change it only during a reviewed upgrade.",
+        "required": false
+      },
+      {
+        "name": "EDGE_EVER_PORT",
+        "default": "8787",
+        "description": "Optional host-side loopback port mapped to the fixed container port 8787. If overridden, the Caddy upstream must use the same host port.",
+        "required": false
+      },
+      {
+        "name": "EDGE_EVER_AUTH_USERNAME",
+        "default": "admin",
+        "description": "Optional login name passed to the self-hosted server; Compose supplies admin when it is unset.",
+        "required": false
+      },
+      {
+        "name": "EDGE_EVER_AUTH_PASSWORD",
+        "default": "",
+        "description": "Mandatory authentication secret with no fallback. Generate a unique value with openssl rand -base64 36 and keep .env at mode 600.",
+        "required": true
+      },
+      {
+        "name": "EDGE_EVER_IMAGE",
+        "default": "ghcr.io/tianma-if/edgeever",
+        "description": "Optional image repository override. Compose uses it in the image reference and passes the repository to the container as EDGE_EVER_CONTAINER_IMAGE.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "edgeever.example.com {\n  encode zstd gzip\n  reverse_proxy 127.0.0.1:8787\n}\n"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Fetch the tagged Compose file and restrict its published port",
+      "description": "Install Docker Engine with the Compose plugin, curl, OpenSSL, and Caddy first. Point the chosen DNS hostname at the server, then fetch the compose.yaml shipped with v2.77.0 rather than following the moving main branch. The sed edit preserves the real EDGE_EVER_PORT setting while preventing direct public access to port 8787.",
+      "commands": "install -d -m 700 \"$HOME/edgeever\" && cd \"$HOME/edgeever\"\ncurl -fsSLo compose.yaml https://raw.githubusercontent.com/tianma-if/edgeever/v2.77.0/compose.yaml\nsed -i 's|- \"${EDGE_EVER_PORT:-8787}:8787\"|- \"127.0.0.1:${EDGE_EVER_PORT:-8787}:8787\"|' compose.yaml\ngrep -n '127.0.0.1' compose.yaml"
+    },
+    {
+      "step_title": "2. Generate protected credentials and validate interpolation",
+      "description": "Create the environment file in the same directory as compose.yaml. Docker Compose reads it automatically; the password expression intentionally aborts startup if the value is absent. Keep the file out of source control and do not reuse a website or administrator password.",
+      "commands": "cd \"$HOME/edgeever\"\numask 077\ncat > .env <<EOF\nEDGE_EVER_VERSION=v2.77.0\nEDGE_EVER_PORT=8787\nEDGE_EVER_AUTH_USERNAME=admin\nEDGE_EVER_AUTH_PASSWORD=$(openssl rand -base64 36)\nEOF\nchmod 600 .env\ndocker compose config --quiet"
+    },
+    {
+      "step_title": "3. Pull the release and verify the real health endpoint",
+      "description": "Start only the edgeever service and inspect both Compose state and resource use. The Dockerfile defines a health check against /api/health with a 20-second start period, so allow initialization to finish before diagnosing a failure. A successful HTTP response and a healthy container are separate useful signals.",
+      "commands": "cd \"$HOME/edgeever\"\ndocker compose pull\ndocker compose up -d\ncurl --retry 12 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:8787/api/health\ndocker compose ps\ndocker stats --no-stream"
+    },
+    {
+      "step_title": "4. Publish through Caddy with automatic HTTPS",
+      "description": "Save the supplied reverse_proxy_caddyfile as /etc/caddy/Caddyfile, replacing edgeever.example.com with the DNS name you actually delegated to this host. Allow inbound TCP 80 and 443, but not 8787. Caddy automatically forwards WebSocket upgrades and obtains public TLS certificates after DNS and routing are correct.",
+      "commands": "sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile\nsudo systemctl enable --now caddy\nsudo systemctl reload caddy\ncurl -I https://edgeever.example.com"
+    },
+    {
+      "step_title": "5. Take a stopped-workload backup before each upgrade",
+      "description": "Back up both the named volume and the authentication environment. Capturing the container ID before stopping it lets a temporary Alpine container read the same /data mount; stopping writes avoids a torn copy. Keep the archive off the VPS, restart the old version while the new image downloads, then apply the already pinned release and recheck health.",
+      "commands": "cd \"$HOME/edgeever\"\numask 077\ncp --preserve=mode .env .env.pre-upgrade\ncid=\"$(docker compose ps -q edgeever)\"\ndocker compose stop edgeever\ndocker run --rm --volumes-from \"$cid\" -v \"$PWD\":/backup alpine:3.21 sh -c 'tar -C /data -czf /backup/edgeever-data-pre-upgrade.tar.gz .'\ndocker compose start edgeever\ndocker compose pull\ndocker compose up -d\ncurl -fsS http://127.0.0.1:8787/api/health"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "required variable EDGE_EVER_AUTH_PASSWORD is missing a value: Set EDGE_EVER_AUTH_PASSWORD before starting EdgeEver",
+      "cause": "Compose cannot interpolate the mandatory authentication password, usually because .env is absent, located in another working directory, or contains an empty assignment. The container has not started and this is not an application login failure.",
+      "fix_commands": "cd \"$HOME/edgeever\"\numask 077\ntest -f .env || install -m 600 /dev/null .env\nsed -i '/^EDGE_EVER_AUTH_PASSWORD=/d' .env\nprintf 'EDGE_EVER_AUTH_PASSWORD=%s\\n' \"$(openssl rand -base64 36)\" >> .env\nchmod 600 .env\ndocker compose config --quiet\ndocker compose up -d"
+    },
+    {
+      "error_signature": "Bind for 127.0.0.1:8787 failed: port is already allocated",
+      "cause": "Another container or host process already owns the loopback host port. The application still listens on 8787 internally; change only EDGE_EVER_PORT and make the reverse proxy target the newly selected host port.",
+      "fix_commands": "cd \"$HOME/edgeever\"\nsudo ss -ltnp 'sport = :8787'\nsed -i 's/^EDGE_EVER_PORT=.*/EDGE_EVER_PORT=18787/' .env\ndocker compose up -d\ncurl -fsS http://127.0.0.1:18787/api/health\nsudo sed -i 's/127.0.0.1:8787/127.0.0.1:18787/' /etc/caddy/Caddyfile\nsudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile\nsudo systemctl reload caddy\ncurl -fsSI https://edgeever.example.com"
+    },
+    {
+      "error_signature": "502 Bad Gateway from Caddy",
+      "cause": "Caddy cannot establish a working HTTP session with 127.0.0.1:8787. Common causes are an unhealthy container, a host-port change without a matching Caddy edit, or a Caddy configuration installed on a different machine from Docker.",
+      "fix_commands": "cd \"$HOME/edgeever\"\ndocker compose ps\ndocker compose logs --tail=100 edgeever\ncurl -v http://127.0.0.1:8787/api/health\nsudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile\nsudo systemctl reload caddy"
+    },
+    {
+      "error_signature": "edgeever exited with code 137 or OOMKilled=true",
+      "cause": "The kernel or container memory limit killed Bun when live heap, request buffering, imports, and page cache pressure exceeded available memory. Restarting restores the process but does not remove the cause; serialize large imports, reduce concurrent clients, and move recurring OOM workloads to at least 4 GB RAM.",
+      "fix_commands": "cd \"$HOME/edgeever\"\ncid=\"$(docker compose ps -aq edgeever)\"\ndocker inspect --format '{{.State.OOMKilled}} {{.State.ExitCode}}' \"$cid\"\nfree -m\ndocker stats --no-stream\ndmesg -T | grep -i -E 'out of memory|killed process' | tail -n 20\ndocker compose restart edgeever"
+    },
+    {
+      "error_signature": "no space left on device while writing under /data",
+      "cause": "Attachments, application state, local backup archives, or accumulated Docker layers have filled the filesystem. A restart cannot correct persistent storage exhaustion; free verified space or enlarge the volume before resuming imports and synchronization.",
+      "fix_commands": "cd \"$HOME/edgeever\"\ndf -h / /var/lib/docker\ndocker system df\ndu -sh ./* 2>/dev/null\nls -lh ./*.tar.gz 2>/dev/null\ndocker compose up -d"
+    }
+  ],
+  "architecture_notes": "The runtime image is oven/bun:1.3.14-alpine and launches scripts/self-hosted-server.js as the unprivileged bun user. Static web assets, HTTP and API handling, authentication, connector traffic, and MCP requests share one process and one memory cgroup. Chromium appears only in the build stage for poster assets; it is not a runtime browser service. The official Compose file declares no PostgreSQL, Redis, MinIO, or standalone vector database, so their memory and operational costs must not be copied into this sizing model.\n\nThe 2.0 GB allocation is 0.85 GB app core, 0.25 GB embedded-storage cache, zero dedicated vector-index RAM, and 0.90 GB operating-system headroom. These are conservative planning allowances, not measured RSS claims; use docker stats to establish a local baseline. Application-internal indexes still consume heap or storage cache. For 30 concurrently active users, this linear planning rule gives 2.0 + (30 / 10 x 0.5) = 3.5 GB, so round up to 4 GB. Count concurrent activity, not idle registered accounts. The 25 GB disk floor covers a small host, image layers, and initial data; attachments, Docker build cache, and local backup archives can outgrow it quickly, so alert on free space rather than waiting for ENOSPC.\n\nExpect CPU pressure from concurrent sync responses, rich note payloads, imports, and connector retries. Outbound model inference is network-bound, but buffering prompts, responses, and attachments still consumes Bun heap. No separate queue worker appears in the supplied Compose topology; therefore background connector or indexing work should not be assumed isolated from request latency. Serialize bulk imports and increase to 4 vCPUs when sustained CPU saturation accompanies queue delay.\n\nThe only declared persistent mount is /data, selected by EDGE_EVER_DATA_DIR. The image also ships migrations, making upgrades state-changing operations rather than disposable container swaps. Stop writes, archive the volume and .env, verify the archive on another host, and test restoration before an emergency. Do not blindly run an older image against newer migrated state. Exit code 137, OOMKilled=true, rising restart counts, and stalled health checks are memory-pressure warning signs, although code 137 can also follow an external SIGKILL. Confirm OOMKilled and kernel logs before resizing. Swap can absorb a transient spike but is not a substitute for RAM.\n\nA failed Bun process makes the web UI, API, authentication, and MCP unavailable together. The Dockerfile health check requests http://127.0.0.1:8787/api/health every 30 seconds, with a 20-second start period and three retries. Docker can mark an unresponsive container unhealthy, but restart: unless-stopped alone does not restart a running process merely because its health check fails; external monitoring must alert or invoke a controlled restart. A Caddy 502 plus a failed loopback health request points toward the application or port mapping, while a successful loopback request shifts attention to Caddy, DNS, and TLS. Only EDGE_EVER_PORT changes the published host port; the container remains on 8787. Changing Caddy without Compose, or Compose without Caddy, creates a deterministic upstream mismatch.\n\nStorage failures have a larger blast radius than image failures. ENOSPC during an attachment upload, migration, or backup can leave incomplete work and may prevent normal writes until space is restored. A tar.gz stored beside compose.yaml consumes the same filesystem and does not survive host or disk loss; copy it off-host and verify it before deleting any old archive. The image prepares /data for the unprivileged bun user. Replacing the named volume with a host bind mount can introduce EACCES when ownership does not grant that user write access, so correct ownership deliberately rather than weakening security by running as root.\n\nWhen an OpenAI-compatible provider is configured, provider DNS failures, TLS errors, rate limits, and slow responses can degrade AI features without proving a local CPU shortage. Inspect application logs and outbound connectivity before resizing the VPS. Local inference is a separate deployment with its own model storage, RAM, and optional GPU budget; none of those resources is included in this container's 2 GB baseline.",
+  "faqs": [
+    {
+      "question": "Does EdgeEver need PostgreSQL, Redis, or a separate vector database?",
+      "answer": "Not in the supplied v2.77.0 Docker deployment. Its Compose file contains only the edgeever service and the edgeever-data volume, while the Dockerfile supplies the Bun runtime, web assets, migrations, and /data directory. Do not add external databases based on a generic AI-application template. The zero dedicated vector-index allowance means no separate vector engine was detected; it does not mean search or AI-related application indexes consume no resources inside the main process."
+    },
+    {
+      "question": "Does AI note-taking require a GPU on the EdgeEver host?",
+      "answer": "No. EdgeEver can delegate inference to an OpenAI-compatible endpoint, so the Docker host needs only CPU, RAM, storage, and reliable outbound HTTPS. A local model server is an optional second service with its own memory and accelerator budget. Approximate Q4 VRAM planning floors are 6 GB for 7B, 10 GB for 14B, 22 GB for 32B, and 44 GB for 70B models; context KV cache and runtime overhead require additional headroom. Do not put those figures into EdgeEver's own 2 GB application allocation."
+    },
+    {
+      "question": "What do the supplied hosted-model prices mean in a real workload?",
+      "answer": "Using the 2026-12-27 snapshot, assume one day contains 2 million input tokens and 0.5 million output tokens. Meta Llama 3.1 8B costs 2 x $0.02 + 0.5 x $0.04 = $0.06 per day, or $1.80 over 30 days. DeepSeek V4.1 Flash 1214 costs 2 x $0.02 + 0.5 x $0.10 = $0.09 per day, or $2.70 over 30 days. These calculations exclude VPS cost, taxes, embeddings, retries, and any provider minimums; token volume, not EdgeEver itself, drives this API bill."
+    },
+    {
+      "question": "What exactly must be backed up, and how often?",
+      "answer": "Back up the complete edgeever-data named volume and the .env file containing the authentication settings. The container image is reproducible, but /data is not. Use the stopped-workload archive procedure in deployment step 5 for a consistent copy, encrypt it before off-site transfer, and retain several generations rather than overwriting one archive. Daily backups are a reasonable baseline for active workspaces, with an additional backup immediately before upgrades. Periodically restore into an isolated Docker project and verify notes, attachments, and login behavior; an archive that has never been restored is only an assumption."
+    },
+    {
+      "question": "How should releases and rollback be handled safely?",
+      "answer": "Keep EDGE_EVER_VERSION pinned to v2.77.0 until you intentionally upgrade. Review the target release notes, create and copy off a fresh /data backup, change the tag, run docker compose pull and docker compose up -d, then verify /api/health and representative note operations. Because migrations are included in the image, rolling back only the image can pair old code with newer persisted state. Prefer fixing forward; if restoration is unavoidable, stop the service and restore the complete matching pre-upgrade data snapshot rather than mixing files from different times."
+    },
+    {
+      "question": "Is the $10 monthly SaaS equivalent an official EdgeEver Cloud price?",
+      "answer": "No. The $10 per month value is a budgeting comparison for a hosted personal notes and synchronization service, not a published EdgeEver Cloud quotation; the supplied README does not provide a public price for EdgeEver Cloud. A suitable 2 vCPU and 2 GB VPS commonly belongs in a budgetary $8-$15 monthly range depending on provider and region, before backups and AI usage. Compare actual seat counts, attachment storage, egress, and model-token charges instead of treating this field as a vendor offer."
+    },
+    {
+      "question": "Why bind port 8787 to loopback when remote clients need access?",
+      "answer": "The loopback mapping prevents bypassing TLS and exposes the application only to processes on the Docker host. Caddy listens publicly on ports 80 and 443, terminates HTTPS, and forwards requests to 127.0.0.1:8787, so browsers and remote MCP clients still connect normally through the configured hostname. If you change EDGE_EVER_PORT, change Caddy's upstream to the same host port. Never copy development-only EDGE_EVER_LOCAL_AI_API_KEY settings into the production Compose file; configure production providers through the supported application workflow and protect their credentials separately."
+    }
+  ]
+}
