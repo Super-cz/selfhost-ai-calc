@@ -1,0 +1,185 @@
+{
+  "slug": "mediary-scout",
+  "title": "Mediary Scout Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "fancydirty/mediary-scout",
+  "repo_url": "https://github.com/fancydirty/mediary-scout",
+  "category": "AI Agents",
+  "updated_at": "2026-12-27",
+  "verified_version": "v2026.11.29",
+  "stars_snapshot": 2149,
+  "license": "0BSD",
+  "summary": "Mediary Scout is a TypeScript AI agent that searches cloud-drive resources, transfers selected media into Quark, UC, 115, GuangYaPan, 123, or Tianyi, verifies the result, and fills missing episodes. Its Docker runtime combines a Next.js server and in-process queue worker, PostgreSQL 16, and PanSou, while exposing a Virtual Emby interface without requiring a local media library or GPU.",
+  "verdict_150w": "Self-host Mediary Scout if you need scheduled cloud-drive acquisition, episode gap filling, and Virtual Emby on a NAS and can operate Docker, PostgreSQL backups, HTTPS, and outbound provider APIs. Plan on 2 vCPUs, 4 GB RAM, and 25 GB disk for one light user; 2 GB RAM is only an already-built, low-concurrency floor with swap, because an on-host Next.js build or concurrent agent jobs can end in exit 137. There is no first-party hosted service to absorb those duties. Comparable managed always-on hosting is roughly $20/month before drive and model usage, but still leaves credential, connector, and recovery work. The decisive trade-off is the combined web/worker container: slow provider calls retain job state, concurrent acquisitions grow the Node.js heap, and an OOM or restart interrupts both HTTP requests and queued work. Prefer bounded job concurrency, tested pg_dump restores, and commit-verified upgrades; skip this stack if you need horizontally scaled workers, isolated queue availability, or cannot protect drive and model credentials.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 0.75,
+    "base_vcpu": 2,
+    "base_disk_gb": 25,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 2.0,
+      "database_cache": 0.7,
+      "vector_index": 0.0,
+      "os_headroom": 1.3
+    },
+    "saas_cloud_equivalent_usd_mo": 20.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "x-default-logging: &default-logging\n  driver: json-file\n  options:\n    max-size: \"10m\"\n    max-file: \"3\"\n\nservices:\n  postgres:\n    image: ${DOCKER_MIRROR:+${DOCKER_MIRROR}/library/}postgres:16-alpine\n    restart: unless-stopped\n    environment:\n      POSTGRES_DB: mediatrack\n      POSTGRES_USER: mediatrack\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}\n    volumes:\n      - pgdata:/var/lib/postgresql/data\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U mediatrack -d mediatrack\"]\n      interval: 5s\n      timeout: 3s\n      retries: 12\n    logging: *default-logging\n\n  pansou:\n    image: ${PANSOU_IMAGE:-ghcr.io/fish2018/pansou-web:latest}\n    restart: unless-stopped\n    env_file:\n      - deploy/pansou.channels.env\n    environment:\n      HTTP_PROXY: ${HTTP_PROXY:-}\n      HTTPS_PROXY: ${HTTPS_PROXY:-}\n      NO_PROXY: ${NO_PROXY:-localhost,127.0.0.1,pansou,postgres,web}\n      http_proxy: ${http_proxy:-${HTTP_PROXY:-}}\n      https_proxy: ${https_proxy:-${HTTPS_PROXY:-}}\n      no_proxy: ${no_proxy:-${NO_PROXY:-localhost,127.0.0.1,pansou,postgres,web}}\n    logging: *default-logging\n\n  web:\n    build:\n      context: .\n      args:\n        MEDIA_TRACK_ALLOWED_ORIGINS: ${MEDIA_TRACK_ALLOWED_ORIGINS:-media.example.com}\n        GIT_SHA: ${GIT_SHA:-unknown}\n        DOCKER_MIRROR: ${DOCKER_MIRROR:-}\n    restart: unless-stopped\n    depends_on:\n      postgres:\n        condition: service_healthy\n      pansou:\n        condition: service_started\n    environment:\n      MEDIA_TRACK_POSTGRES_URL: postgres://mediatrack:${POSTGRES_PASSWORD}@postgres:5432/mediatrack\n      PANSOU_BASE_URL: http://pansou\n      MEDIA_TRACK_SEARCH_PROVIDER: tmdb\n      MEDIA_TRACK_WORKFLOW_ADAPTER: pansou\n      MEDIA_TRACK_STORAGE_ADAPTER: \"115\"\n      MEDIA_TRACK_AGENT_ADAPTER: vercel-ai\n      MEDIA_TRACK_DEMO_SEED: \"0\"\n      MEDIA_TRACK_DATA_DIR: /app/data\n      AGENT_MODEL_BASE_URL: ${AGENT_MODEL_BASE_URL:-}\n      AGENT_MODEL_ID: ${AGENT_MODEL_ID:-}\n      AGENT_MODEL_API_KEY: ${AGENT_MODEL_API_KEY:-}\n    env_file:\n      - path: .env\n        required: false\n    volumes:\n      - updater-state:/updater-state:ro\n      - mediary-data:/app/data\n    ports:\n      - \"127.0.0.1:${WEB_PORT:-3000}:3000\"\n    healthcheck:\n      test:\n        - CMD-SHELL\n        - node -e \"fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"\n      interval: 30s\n      timeout: 5s\n      retries: 3\n      start_period: 40s\n    logging: *default-logging\n\nvolumes:\n  pgdata:\n  mediary-data:\n  updater-state:\n",
+    "default_port": 3000,
+    "container_service_name": "web",
+    "env_vars": [
+      {
+        "name": "POSTGRES_PASSWORD",
+        "default": "",
+        "description": "Required hexadecimal password generated with openssl rand -hex 24; used by PostgreSQL and interpolated into MEDIA_TRACK_POSTGRES_URL. Hex avoids URL-encoding problems.",
+        "required": true
+      },
+      {
+        "name": "MEDIA_TRACK_ALLOWED_ORIGINS",
+        "default": "media.example.com",
+        "description": "Comma-separated public hostnames allowed for Next.js Server Actions. This value is baked into the image at build time, so changing it requires rebuilding web.",
+        "required": true
+      },
+      {
+        "name": "WEB_PORT",
+        "default": "3000",
+        "description": "Optional loopback-only host port forwarded to container port 3000. The guide's host-side curl commands and Caddy upstream assume the default 3000; if you change WEB_PORT, update those host-side references only. Keep the container port and in-container healthcheck at 3000.",
+        "required": false
+      },
+      {
+        "name": "PANSOU_IMAGE",
+        "default": "ghcr.io/fish2018/pansou-web:latest",
+        "description": "Optional PanSou search backend image override. The default comes from GHCR; DOCKER_MIRROR does not rewrite this registry, so use a reachable GHCR mirror when necessary.",
+        "required": false
+      },
+      {
+        "name": "DOCKER_MIRROR",
+        "default": "",
+        "description": "Optional Docker Hub mirror prefix applied to postgres:16-alpine and both node:22-slim build stages. Leave empty for Docker Hub; it has no effect on the GHCR-hosted PanSou image.",
+        "required": false
+      },
+      {
+        "name": "AGENT_MODEL_BASE_URL",
+        "default": "",
+        "description": "Optional OpenAI-compatible endpoint such as a hosted provider or a separately managed Ollama /v1 URL. Leave empty to use the application's built-in model-pool behavior.",
+        "required": false
+      },
+      {
+        "name": "AGENT_MODEL_ID",
+        "default": "",
+        "description": "Optional exact model identifier accepted by AGENT_MODEL_BASE_URL; configure it together with the endpoint rather than as a standalone setting.",
+        "required": false
+      },
+      {
+        "name": "AGENT_MODEL_API_KEY",
+        "default": "",
+        "description": "Optional credential for the OpenAI-compatible model endpoint. Store it only in the mode-0600 .env file or enter it through Settings.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "media.example.com {\n  encode zstd gzip\n  reverse_proxy 127.0.0.1:3000\n}\n"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Check out the verified release and stage the Compose file",
+      "description": "Use the repository's own build context and PanSou channel configuration rather than an invented application image. After checkout, save this guide's compose_yaml as compose.selfhostcalc.yml in the cloned repository root; step 2 verifies that file before generating configuration.",
+      "commands": "git clone https://github.com/fancydirty/mediary-scout.git\ncd mediary-scout\ngit checkout v2026.11.29\ntest -s deploy/pansou.channels.env"
+    },
+    {
+      "step_title": "2. Create protected runtime configuration",
+      "description": "Generate a URL-safe hexadecimal database password and set the public hostname that Caddy will terminate. Substitute your own DNS name for media.example.com here and in the Caddyfile; do not reuse the sample name in production.",
+      "commands": "test -s compose.selfhostcalc.yml\numask 077\nPOSTGRES_PASSWORD=\"$(openssl rand -hex 24)\"\ncat > .env <<EOF\nPOSTGRES_PASSWORD=${POSTGRES_PASSWORD}\nMEDIA_TRACK_ALLOWED_ORIGINS=media.example.com\nWEB_PORT=3000\nPANSOU_IMAGE=ghcr.io/fish2018/pansou-web:latest\nDOCKER_MIRROR=\nEOF\nunset POSTGRES_PASSWORD\nchmod 600 .env"
+    },
+    {
+      "step_title": "3. Build the Next.js application and start all services",
+      "description": "Stamp the checked-out commit into the image, then start PostgreSQL, PanSou, and the combined web/worker container. The first build runs npm ci and the production Next.js build, so reserve build memory and do not interrupt it.",
+      "commands": "export GIT_SHA=\"$(git rev-parse HEAD)\"\ndocker compose -f compose.selfhostcalc.yml up -d --build\ndocker compose -f compose.selfhostcalc.yml ps"
+    },
+    {
+      "step_title": "4. Verify the database-backed health path and resource headroom",
+      "description": "The health endpoint exercises the application's real PostgreSQL query path. Confirm that web becomes healthy, inspect recent failures, and verify that the settled workload leaves enough memory for agent bursts.",
+      "commands": "curl --fail --silent --show-error http://127.0.0.1:3000/api/health\ndocker compose -f compose.selfhostcalc.yml logs --tail=80 web postgres pansou\ndocker stats --no-stream\ndocker compose -f compose.selfhostcalc.yml exec web cat BUILD_COMMIT"
+    },
+    {
+      "step_title": "5. Enable HTTPS and complete drive/model setup",
+      "description": "Point the public DNS record at this host, install the matching reverse_proxy_caddyfile as /etc/caddy/Caddyfile, and allow inbound TCP 80 and 443. Keep port 3000 on loopback, then connect cloud drives and configure an optional OpenAI-compatible model in Settings.",
+      "commands": "sudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy\ncurl --fail --silent --show-error https://media.example.com/api/health"
+    },
+    {
+      "step_title": "6. Create a restorable baseline backup",
+      "description": "Back up PostgreSQL before upgrades and retain the .env file separately with secret-file permissions. Media objects remain in the connected cloud drives; pgdata holds application state while mediary-data holds local persistent data such as external subtitles.",
+      "commands": "mkdir -p backups\nchmod 700 backups\ndocker compose -f compose.selfhostcalc.yml exec -T postgres pg_dump -U mediatrack -d mediatrack -Fc > \"backups/mediary-scout-$(date +%F).dump\"\ndocker run --rm -v mediary-scout_mediary-data:/data:ro -v \"$PWD/backups:/backup\" alpine tar -czf \"/backup/mediary-data-$(date +%F).tar.gz\" -C /data .\nls -lh backups"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "failed to fetch anonymous token: ... EOF or connection reset by peer while pulling node:22-slim/postgres",
+      "cause": "The host cannot reliably reach Docker Hub or its authentication service. Retrying the same registry does not repair connectivity, and a Docker Hub mirror does not apply to PanSou on GHCR.",
+      "fix_commands": "printf '\\nDOCKER_MIRROR=docker.1ms.run\\n' >> .env\ndocker compose -f compose.selfhostcalc.yml build --build-arg DOCKER_MIRROR=docker.1ms.run web\ndocker compose -f compose.selfhostcalc.yml up -d"
+    },
+    {
+      "error_signature": "FATAL: password authentication failed for user \"mediatrack\"",
+      "cause": "POSTGRES_PASSWORD changed after the pgdata volume was initialized. The PostgreSQL image consumes POSTGRES_PASSWORD only when creating a new cluster, while the web connection string immediately uses the new .env value.",
+      "fix_commands": "set -a; . ./.env; set +a\ndocker compose -f compose.selfhostcalc.yml exec postgres psql -U mediatrack -d mediatrack -c \"ALTER ROLE mediatrack PASSWORD '$POSTGRES_PASSWORD';\"\ndocker compose -f compose.selfhostcalc.yml restart web\ncurl --fail --silent --show-error http://127.0.0.1:3000/api/health"
+    },
+    {
+      "error_signature": "Invalid Server Action after enabling the reverse proxy",
+      "cause": "The request origin does not match the allowedOrigins value baked into the Next.js production build, or the proxy is not forwarding the original Host and protocol. Editing .env alone cannot change the compiled setting.",
+      "fix_commands": "export GIT_SHA=\"$(git rev-parse HEAD)\"\ndocker compose -f compose.selfhostcalc.yml up -d --build --force-recreate web\ndocker compose -f compose.selfhostcalc.yml logs --tail=100 web"
+    },
+    {
+      "error_signature": "The acquisition action remains at 排队 (queued) and the worker never drains the job",
+      "cause": "The live PanSou plus 115 workflow requires MEDIA_TRACK_WORKFLOW_ADAPTER=pansou, MEDIA_TRACK_STORAGE_ADAPTER=115, and MEDIA_TRACK_AGENT_ADAPTER=vercel-ai. Fake adapters or the unsupported real agent value violate the workflow policy; a failing model endpoint can also stop agent progress.",
+      "fix_commands": "docker compose -f compose.selfhostcalc.yml exec web printenv MEDIA_TRACK_WORKFLOW_ADAPTER MEDIA_TRACK_STORAGE_ADAPTER MEDIA_TRACK_AGENT_ADAPTER\ndocker compose -f compose.selfhostcalc.yml up -d --force-recreate web\ndocker compose -f compose.selfhostcalc.yml logs --tail=150 web\ndocker compose -f compose.selfhostcalc.yml exec postgres psql -U mediatrack -d mediatrack -c 'SELECT COUNT(*) FROM agent_steps;'"
+    },
+    {
+      "error_signature": "PanSou returns zero 115 shares or web cannot reach http://pansou",
+      "cause": "PanSou is stopped, its GHCR image is unreachable, or deploy/pansou.channels.env was omitted. Without the repository's channel configuration, a fresh PanSou instance can index magnet channels but miss useful 115 cloud-drive shares.",
+      "fix_commands": "test -s deploy/pansou.channels.env\ndocker compose -f compose.selfhostcalc.yml ps pansou\ndocker compose -f compose.selfhostcalc.yml logs --tail=120 pansou\ndocker compose -f compose.selfhostcalc.yml up -d pansou\ndocker compose -f compose.selfhostcalc.yml restart web"
+    },
+    {
+      "error_signature": "web exited with code 137, SIGKILL, or OOMKilled during build or agent execution",
+      "cause": "Next.js compilation and concurrent agent jobs exceed available host memory. On a 2 GB host, PostgreSQL, PanSou, Docker, and the Node.js build can consume the remaining headroom before the production image exists.",
+      "fix_commands": "free -m\nswapon --show\nsudo fallocate -l 2G /swapfile\nsudo chmod 600 /swapfile\nsudo mkswap /swapfile\nsudo swapon /swapfile\ndocker compose -f compose.selfhostcalc.yml up -d --build web"
+    }
+  ],
+  "architecture_notes": "Mediary Scout uses one Node 22 standalone Next.js container whose instrumentation starts the queue worker in the same lifecycle. PostgreSQL 16 stores application and agent state; PanSou is a separate search container. There is no Redis broker, application vector store, or supported SQLite deployment, so vector_index is zero. Playwright is a development dependency, but the production Dockerfile does not install Chromium.\n\nFor a small deployment, reserve 0.8–1.3 GB for Next.js and active jobs, 0.15–0.35 GB for PanSou, and 0.25–0.5 GB for PostgreSQL before OS headroom. The 4 GB profile assigns 2.0 GB to application peaks, 0.7 GB to database/cache, and 1.3 GB to the OS, page cache, Docker, and build pressure. These are sizing allowances, not measured idle RSS. A settled 2 GB host can suffice, but source builds need swap or a larger external builder.\n\nThe usual bottleneck is outbound API latency and serialized agent work, not local inference. Acquisitions accumulate candidate metadata, filenames, tool results, and model context in the Node.js heap. Concurrent season jobs can cause abrupt growth while slow drive APIs keep buffers alive. Because the worker is in-process, heap OOM also interrupts HTTP service and scheduled gap filling. Limit simultaneous acquisitions, inspect agent_steps for stalled traces, and retain at least 1 GB of headroom during bursts. Do not assume web replicas safely scale the queue: every container starts its own worker lifecycle, so duplicate scheduling and coordination must be proven first.\n\nStartup dependencies do not eliminate runtime failure domains. depends_on waits for PostgreSQL's healthcheck but only service_started for PanSou, so web can accept work before PanSou is ready. A stopped PanSou or incorrect PANSOU_BASE_URL surfaces as failed searches; an omitted deploy/pansou.channels.env can instead return magnet results but zero 115 shares. PostgreSQL password rotation follows another failure chain: POSTGRES_PASSWORD initializes only a new cluster, so changing .env against existing pgdata causes authentication failures, the database-backed /api/health probe fails, and web becomes unhealthy. Restore the role password that matches the connection URL rather than deleting the stateful volume.\n\nProxy and release lifecycle errors can also masquerade as application bugs. MEDIA_TRACK_ALLOWED_ORIGINS is baked during npm run build:web; after a public-hostname change, recreation without a rebuild preserves the old origin and Next.js can reject Server Actions. Rebuild with the corrected build argument and forward the original Host, X-Forwarded-Host, and X-Forwarded-Proto consistently. Separately, a poisoned cache, unchanged container, or missed checkout can serve an older commit after git pull. Set GIT_SHA to git rev-parse HEAD on every build and compare the running BUILD_COMMIT before declaring an upgrade complete.\n\nPersistence is compact because media stays in connected cloud drives. pgdata holds the database, mediary-data retains local data such as external subtitles, and updater-state supports update integration. Disk growth comes from PostgreSQL history, subtitles, logs, backups, and old Docker layers. The 2-vCPU, 25 GB disk baseline is a planning allowance, not an upstream benchmark: two CPUs provide room for ordinary Node.js, PostgreSQL, and PanSou overlap, while 25 GB covers the OS, service images, build layers, state, and initial backup retention. Measure actual use with docker stats, df -h, and PostgreSQL size queries before raising or lowering it. Log rotation bounds JSON logs, but backups and build caches need pruning. Use pg_dump for logical recovery, archive mediary-data, and store .env separately. The largest single memory spike may be npm run build:web rather than serving, so run upgrade builds serially after a verified backup.",
+  "faqs": [
+    {
+      "question": "Why recommend 4 GB RAM when the settled stack can run in 2 GB?",
+      "answer": "The 2 GB figure is a runtime floor for a lightly used, already-built stack, not a safe universal build target. This repository builds the Next.js application from source with npm ci and npm run build:web. That compilation can coincide with PostgreSQL, PanSou, Docker, and the old web container during an upgrade. Four gigabytes provides practical headroom for that overlap and for agent context growth. If constrained to 2 GB, add swap, run one build at a time, avoid concurrent acquisitions during upgrades, or build the same commit on a larger machine and transfer the image."
+    },
+    {
+      "question": "Does Mediary Scout need a GPU or a local vector database?",
+      "answer": "No GPU is required for the stock application, and the Compose stack contains no vector database. Agent inference uses an OpenAI-compatible endpoint or the application's built-in model-pool behavior; PostgreSQL and PanSou provide persistence and resource search. A separately managed Ollama or other local inference server can be connected through AGENT_MODEL_BASE_URL, but its RAM, KV cache, and VRAM must be budgeted outside these containers. Approximate Q4 model starting points are 6 GB VRAM for 7B, 10 GB for 14B, 22 GB for 32B, and 44 GB for 70B, with additional context headroom."
+    },
+    {
+      "question": "What data must be backed up, and what can be reconstructed?",
+      "answer": "Back up the pgdata database with pg_dump, archive the mediary-data volume, and preserve .env and any separately stored drive credentials with restricted permissions. These contain the state that is painful to reconstruct, including users, task history, agent steps, configuration, and local subtitle data. Movies and episodes remain in your cloud drives and are not copied into pgdata. PanSou containers and Docker build layers are replaceable, although channel configuration should remain aligned with the checked-out repository. Test restoration into a new PostgreSQL cluster rather than treating a successful dump file as proof of recoverability."
+    },
+    {
+      "question": "How was the $20 monthly managed equivalent derived?",
+      "answer": "The README explicitly says Mediary Scout is not offered as a hosted service, so $20/month is a planning comparison, not an official subscription price. It represents a managed always-on Docker or media-automation application slot with approximately 2 vCPUs, 4 GB RAM, persistent storage, TLS, and routine backups—the operating envelope needed here—rather than the cheapest raw VPS. Cloud-drive subscriptions, media capacity, bandwidth, and model usage remain separate. If you only need a desktop while it is open, the desktop edition avoids server cost but does not provide continuous scheduled gap filling or multi-user access."
+    },
+    {
+      "question": "What do hosted LLM requests cost for agent workflows?",
+      "answer": "Cost depends on call count, context length, retries, and output verbosity; there is no meaningful flat token allowance for an acquisition job. In the supplied 2026-12-27 OpenRouter snapshot, Meta Llama 3.1 8B Instruct costs $0.02 per million input tokens and $0.04 per million output tokens, while DeepSeek V4.1 Flash 1214 costs $0.02 and $0.10 respectively. For illustration only, 100,000 input plus 5,000 output tokens on that Llama listing totals $0.0022. A real agent job can issue many such calls, so monitor provider usage and cap spending at the provider."
+    },
+    {
+      "question": "Why does this template omit the repository's updater and tunnel containers?",
+      "answer": "The template keeps the essential runtime—PostgreSQL, PanSou, and web/worker—while binding HTTP to loopback for Caddy. The repository's updater mounts /var/run/docker.sock and the checkout, which effectively grants host-level container control; omitting it reduces that standing privilege. Updates instead follow git checkout, GIT_SHA-stamped rebuild, health verification, and rollback procedures. Remote access is handled by Caddy rather than an always-on tunnel. If you enable the original updater or tunnel profile, protect the updater token, understand that socket trust boundary, and configure the tunnel service URL as http://web:3000 with access control."
+    },
+    {
+      "question": "What information leaves the server during normal operation?",
+      "answer": "Drive authentication and file operations necessarily communicate with the selected cloud-drive providers, metadata search contacts TMDB directly or through the project's proxy, and PanSou searches its configured channels. The README also states that without a custom model, acquisition conversation context—including search queries, task and message content, candidate results, and filenames—is sent to Kilo and upstream model providers. Using your own endpoint changes the destination, not the need to send prompts. Keep MEDIA_TRACK_AGENT_LOG disabled unless diagnosing a problem because opt-in step logging can expose tool arguments in container logs and downstream log aggregation."
+    }
+  ]
+}
