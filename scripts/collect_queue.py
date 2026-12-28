@@ -10,6 +10,7 @@ import argparse
 import base64
 import datetime as dt
 import json
+import math
 import os
 import re
 import ssl
@@ -27,13 +28,52 @@ BENCHMARKS_PATH = ROOT_DIR / "data" / "benchmarks" / "live_models.json"
 QUEUE_PATH = ROOT_DIR / "data" / "queue" / "today.json"
 
 SEARCH_QUERIES = [
-    ("MCP Servers", "topic:mcp-server stars:>150 archived:false"),
-    ("AI Agents", "topic:ai-agent docker stars:>300 archived:false"),
-    ("LLM Inference", "topic:llm-inference OR topic:local-llm stars:>300 archived:false"),
-    ("RAG & Vector DB", "topic:rag vector-database docker stars:>250 archived:false"),
-    ("Workflow Automation", "topic:workflow-automation self-hosted stars:>300 archived:false"),
-    ("AI Gateway", "topic:llm-proxy OR topic:ai-gateway stars:>150 archived:false"),
+    ("AI Agents", "topic:ai-agent (docker OR self-hosted) stars:>500 archived:false"),
+    ("LLM Inference", "(topic:llm-inference OR topic:local-llm OR topic:llm-serving) stars:>500 archived:false"),
+    ("RAG & Vector DB", "(topic:rag OR topic:vector-database) (docker OR self-hosted) stars:>500 archived:false"),
+    ("Workflow Automation", "topic:workflow-automation self-hosted stars:>500 archived:false"),
+    ("AI Gateway", "(topic:llm-proxy OR topic:ai-gateway OR topic:llm-gateway) stars:>350 archived:false"),
+    ("MCP Servers", "topic:mcp-server (docker OR server) stars:>400 archived:false"),
 ]
+
+BAD_REPO_SUBSTRINGS = (
+    "awesome-",
+    "awesome ",
+    "curated list",
+    "roadmap",
+    "interview",
+    "cheatsheet",
+    "cheat-sheet",
+    "tutorial",
+    "course",
+    "bootcamp",
+    "boilerplate",
+    "starter-kit",
+    "icon-set",
+    "svg icons",
+    "claude-skill",
+    "agent-skill",
+    "cursor-rules",
+    "prompt-engineering",
+    "benchmark-dataset",
+    "paper-list",
+)
+
+BAD_NAME_AFFIXES = (
+    "awesome-",
+    "-sdk",
+    "-python-sdk",
+    "-js-sdk",
+    "-ts-sdk",
+    "-tutorial",
+    "-examples",
+    "-cookbook",
+    "-skill",
+    "-skills",
+    "-prompts",
+    "-icons",
+    "-svg",
+)
 
 PROVIDER_PROBES = [
     {"provider": "OpenRouter", "endpoint": "https://openrouter.ai/api/v1/models", "region_hint": "US-Anycast (Cloudflare)"},
@@ -253,14 +293,45 @@ def fetch_github_file_text(full_name: str, path: str, headers: dict[str, str], m
     return ""
 
 
+def is_low_value_repo_metadata(full_name: str, name: str, desc: str, stars: int) -> bool:
+    if stars < 300:
+        return True
+    low_name = name.lower().strip()
+    for affix in BAD_NAME_AFFIXES:
+        if affix.startswith("-") and low_name.endswith(affix):
+            return True
+        if affix.endswith("-") and low_name.startswith(affix):
+            return True
+    lower_combo = f"{full_name} {desc}".lower()
+    if any(bad in lower_combo for bad in BAD_REPO_SUBSTRINGS):
+        return True
+    return False
+
+
+def compute_repo_quality_score(
+    *,
+    stars: int,
+    has_compose: bool,
+    has_dockerfile: bool,
+    detected_services: list[str],
+    readme_len: int,
+) -> float:
+    star_points = math.log10(max(stars, 10)) * 28.0
+    compose_points = 35.0 if has_compose else 0.0
+    dockerfile_points = 15.0 if has_dockerfile else 0.0
+    service_points = min(len(detected_services), 5) * 5.0
+    readme_points = 8.0 if readme_len >= 1200 else 0.0
+    return round(star_points + compose_points + dockerfile_points + service_points + readme_points, 2)
+
+
 def inspect_repository_facts(repo_item: dict[str, Any], category: str, headers: dict[str, str]) -> dict[str, Any] | None:
-    full_name = repo_item.get("full_name", "")
-    name = repo_item.get("name", "")
+    full_name = str(repo_item.get("full_name") or "").strip()
+    name = str(repo_item.get("name") or "").strip()
     if not full_name or not name:
         return None
     desc = str(repo_item.get("description") or "")
-    lower_combo = f"{full_name} {desc}".lower()
-    if any(bad in lower_combo for bad in ("awesome-", "awesome ", "curated list", "roadmap", "interview-questions")):
+    stars = int(repo_item.get("stargazers_count") or 0)
+    if is_low_value_repo_metadata(full_name, name, desc, stars):
         return None
 
     try:
@@ -273,13 +344,55 @@ def inspect_repository_facts(repo_item: dict[str, Any], category: str, headers: 
     filenames = {str(item.get("name", "")): str(item.get("path", "")) for item in root_items if isinstance(item, dict)}
     lower_map = {k.lower(): k for k in filenames}
 
-    has_dockerfile = any("dockerfile" in k for k in lower_map)
-    compose_candidates = [
-        lower_map[k]
-        for k in ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml")
+    dockerfile_paths = [
+        filenames[lower_map[k]]
+        for k in lower_map
+        if k == "dockerfile" or k.startswith("dockerfile.") or k.endswith(".dockerfile")
+    ]
+    compose_paths = [
+        filenames[lower_map[k]]
+        for k in (
+            "compose.release.yml",
+            "compose.yaml",
+            "compose.yml",
+            "docker-compose.yml",
+            "docker-compose.yaml",
+            "docker-compose.prod.yml",
+        )
         if k in lower_map
     ]
-    has_compose = bool(compose_candidates)
+
+    # Many major self-hosted flagships store Compose/Dockerfiles inside docker/ or deploy/
+    if not compose_paths or not dockerfile_paths:
+        for subdir in ("docker", "deploy"):
+            if subdir in lower_map:
+                try:
+                    sub_items = http_request_json(
+                        f"https://api.github.com/repos/{full_name}/contents/{urllib.parse.quote(filenames[lower_map[subdir]])}",
+                        headers=headers,
+                        timeout=10,
+                    )
+                    if isinstance(sub_items, list):
+                        for sitem in sub_items:
+                            if not isinstance(sitem, dict) or sitem.get("type") != "file":
+                                continue
+                            sname = str(sitem.get("name", "")).lower()
+                            spath = str(sitem.get("path", ""))
+                            if not spath:
+                                continue
+                            if "compose" in sname and (sname.endswith(".yml") or sname.endswith(".yaml")):
+                                compose_paths.append(spath)
+                            elif sname == "dockerfile" or sname.startswith("dockerfile.") or sname.endswith(".dockerfile"):
+                                dockerfile_paths.append(spath)
+                except Exception:
+                    continue
+
+    has_dockerfile = bool(dockerfile_paths)
+    has_compose = bool(compose_paths)
+
+    # Quality-first gate: require actual container self-hostability (Compose or Dockerfile), never bare SDKs/libraries
+    if not (has_compose or has_dockerfile):
+        return None
 
     manifest_candidates = [
         lower_map[k]
@@ -287,25 +400,11 @@ def inspect_repository_facts(repo_item: dict[str, Any], category: str, headers: 
         if k in lower_map
     ]
 
-    # Must be deployable/buildable software
-    if not (has_dockerfile or has_compose or manifest_candidates):
-        return None
+    dockerfile_snippet = fetch_github_file_text(full_name, dockerfile_paths[0], headers, max_chars=2500) if dockerfile_paths else ""
+    compose_snippet = fetch_github_file_text(full_name, compose_paths[0], headers, max_chars=4500) if compose_paths else ""
+    manifest_snippet = fetch_github_file_text(full_name, manifest_candidates[0], headers, max_chars=2500) if manifest_candidates else ""
 
-    dockerfile_snippet = ""
-    for k in lower_map:
-        if k == "dockerfile" or k.startswith("dockerfile."):
-            dockerfile_snippet = fetch_github_file_text(full_name, lower_map[k], headers, max_chars=2500)
-            break
-
-    compose_snippet = ""
-    if compose_candidates:
-        compose_snippet = fetch_github_file_text(full_name, compose_candidates[0], headers, max_chars=4000)
-
-    manifest_snippet = ""
-    if manifest_candidates:
-        manifest_snippet = fetch_github_file_text(full_name, manifest_candidates[0], headers, max_chars=2500)
-
-    readme_name = lower_map.get("readme.md") or lower_map.get("readme")
+    readme_name = lower_map.get("readme.en.md") or lower_map.get("readme.md") or lower_map.get("readme")
     readme_excerpt = fetch_github_file_text(full_name, readme_name, headers, max_chars=4500) if readme_name else ""
 
     combined_text = "\n".join([dockerfile_snippet, compose_snippet, manifest_snippet, readme_excerpt]).lower()
@@ -332,14 +431,22 @@ def inspect_repository_facts(repo_item: dict[str, Any], category: str, headers: 
 
     license_info = repo_item.get("license") or {}
     license_spdx = str(license_info.get("spdx_id") or "Unknown")
+    quality_score = compute_repo_quality_score(
+        stars=stars,
+        has_compose=has_compose,
+        has_dockerfile=has_dockerfile,
+        detected_services=detected_services,
+        readme_len=len(readme_excerpt),
+    )
 
     return {
         "slug": slugify_repo_name(name),
         "repo_full_name": full_name,
         "repo_url": str(repo_item.get("html_url") or f"https://github.com/{full_name}"),
         "suggested_category": category,
+        "quality_score": quality_score,
         "description": desc,
-        "stars": int(repo_item.get("stargazers_count") or 0),
+        "stars": stars,
         "forks": int(repo_item.get("forks_count") or 0),
         "open_issues": int(repo_item.get("open_issues_count") or 0),
         "language": str(repo_item.get("language") or "Multi"),
@@ -365,29 +472,35 @@ def discover_trending_selfhosted_repos(
     limit: int,
 ) -> list[dict[str, Any]]:
     headers = get_github_headers()
-    day_of_year = dt.datetime.now(dt.timezone.utc).timetuple().tm_yday
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    day_of_year = now_utc.timetuple().tm_yday
+    active_since = (now_utc - dt.timedelta(days=180)).strftime("%Y-%m-%d")
     rotated = SEARCH_QUERIES[day_of_year % len(SEARCH_QUERIES):] + SEARCH_QUERIES[:day_of_year % len(SEARCH_QUERIES)]
+    featured_category = rotated[0][0]
 
     collected: list[dict[str, Any]] = []
     seen_slugs = set(existing_slugs)
     seen_repos = set(existing_repos)
 
-    # Pull slightly more candidates than quota so if a task is skipped, WorkBuddy still has fresh work
-    target_pool = max(limit, 3)
+    # Gather a rich candidate pool across categories, then pick the highest-scoring flagship project(s)
+    target_pool = max(limit * 6, 8)
+    per_category_cap = max(2, limit)
 
     for category, query in rotated:
         if len(collected) >= target_pool:
             break
-        encoded_q = urllib.parse.quote(query)
-        search_url = f"https://api.github.com/search/repositories?q={encoded_q}&sort=updated&order=desc&per_page=10"
+        full_query = f"{query} pushed:>{active_since}"
+        encoded_q = urllib.parse.quote(full_query)
+        search_url = f"https://api.github.com/search/repositories?q={encoded_q}&sort=stars&order=desc&per_page=18"
         try:
             res = http_request_json(search_url, headers=headers, timeout=15)
         except Exception as exc:
-            print(f"[WARN] GitHub search failed for '{query}': {exc}")
+            print(f"[WARN] GitHub search failed for '{full_query}': {exc}")
             continue
         items = res.get("items", []) if isinstance(res, dict) else []
+        cat_added = 0
         for item in items:
-            if len(collected) >= target_pool:
+            if len(collected) >= target_pool or cat_added >= per_category_cap:
                 break
             full_name = str(item.get("full_name", "")).lower()
             slug = slugify_repo_name(str(item.get("name", "")))
@@ -401,8 +514,16 @@ def discover_trending_selfhosted_repos(
             seen_repos.add(full_name)
             seen_slugs.add(facts["slug"])
             collected.append(facts)
-            time.sleep(0.4)
+            cat_added += 1
+            time.sleep(0.35)
 
+    collected.sort(
+        key=lambda f: (
+            float(f.get("quality_score", 0.0)) + (12.0 if f.get("suggested_category") == featured_category else 0.0),
+            int(f.get("stars", 0)),
+        ),
+        reverse=True,
+    )
     return collected[:limit]
 
 
@@ -411,10 +532,10 @@ def compute_daily_quota(pipeline_cfg: dict[str, Any]) -> tuple[int, str, int]:
     launch_date = dt.date.fromisoformat(launch_str)
     today_date = dt.datetime.now(dt.timezone.utc).date()
     days_since = max(0, (today_date - launch_date).days)
-    sprint_days = int(pipeline_cfg.get("sprint_days", 18))
+    sprint_days = int(pipeline_cfg.get("sprint_days", 12))
     if days_since < sprint_days:
         return int(pipeline_cfg.get("sprint_daily_tasks", 3)), "sprint", days_since
-    return int(pipeline_cfg.get("cruise_daily_tasks", 2)), "cruise", days_since
+    return int(pipeline_cfg.get("cruise_daily_tasks", 1)), "cruise", days_since
 
 
 def build_today_queue(skip_github: bool = False) -> dict[str, Any]:
@@ -446,7 +567,7 @@ def build_today_queue(skip_github: bool = False) -> dict[str, Any]:
         "mode": mode,
         "days_since_launch": days_since,
         "daily_quota": quota,
-        "target_credits_estimate": "~110-140 credits/day" if mode == "sprint" else "~70-115 credits/day",
+        "target_credits_estimate": "~115-130 credits/day (1 curated flagship guide, cross-vendor Kimi-K3.1-Pro + GLM-5.4 at max effort)",
         "task_count": len(tasks),
         "tasks": tasks,
     }

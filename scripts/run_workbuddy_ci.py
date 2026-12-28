@@ -3,13 +3,12 @@
 Automated Headless WorkBuddy (@tencent-ai/codebuddy-code) CI Runner for SelfHostCalc.
 Pure Python 3.12 standard library only.
 
-Credit-Budgeted Split-Tier Architecture (target ~70-115 credits/day, strictly <150/day):
-- Pass 1 (Deep Engineering Draft): MiniMax-M4 (minimax-m4, x0.35 credits, 1M ctx, 128K out).
-- Pass 2 (SRE Technical Audit) & Fallback: Kimi-K3.2-Flash (kimi-k3.2-flash, x0.10 credits, 1M ctx, 128K out),
-  with secondary fallback DeepSeek-V4.1-Flash (deepseek-v4.1-flash, x0.11 credits).
-- Disables WebFetch/WebSearch built-in tools to prevent extra '网页内容分析' credit charges & timeouts.
-- Extracts exact server-billed credits from CLI JSON output and enforces per-guide credit circuit breakers
-  and multiplier caps on automatic model upgrades.
+Quality-First Cross-Vendor Flagship Architecture (~115-130 credits/day on 1 flagship guide/day):
+- Pass 1 (Deep Engineering Draft): Kimi-K3.1-Pro (kimi-k3.1-pro, 0.97x, max effort, 1M context).
+- Pass 2 (Independent Cross-Vendor Adversarial SRE Audit): GLM-5.4 (glm-5.4, 0.69x, max effort, 1M context).
+- Fallbacks: Qwen4-Max 2.4T (qwen4-max, 0.53x, xhigh, 1M context) and MiniMax-M4 (minimax-m4, 0.35x).
+- Deep GitHub manifest prefetch (root + docker/ + deploy/ + charts/, up to 10 upstream files).
+- No artificial Pass-2 skipping or low-cost model handcuffs; full two-stage flagship verification every run.
 """
 
 from __future__ import annotations
@@ -40,7 +39,6 @@ WB_HELPER = SCRIPTS_DIR / "wb_cloud_helper.py"
 STYLE_REF_GUIDE = ROOT_DIR / "data" / "guides" / "dify.json"
 COPILOT_CONFIG_URL = "https://copilot.tencent.com/v3/config?platform=CLI&version=2.191.3"
 
-# Strict gateway-level auth failure signatures ONLY (never generic prose words like "unauthorized").
 STRICT_AUTH_ERROR_MARKERS = (
     "401 authentication required",
     "please use /login",
@@ -56,14 +54,13 @@ STRICT_AUTH_ERROR_MARKERS = (
 
 def load_pipeline_model_defaults() -> dict[str, Any]:
     defaults: dict[str, Any] = {
-        "primary": "minimax-m4",
-        "audit_model": "kimi-k3.2-flash",
-        "fallback": "kimi-k3.2-flash",
-        "secondary_fallback": "deepseek-v4.1-flash",
-        "effort": "high",
+        "primary": "kimi-k3.1-pro",
+        "audit_model": "glm-5.4",
+        "fallback": "qwen4-max",
+        "secondary_fallback": "minimax-m4",
+        "effort": "max",
         "context_window": "1m",
-        "max_primary_credits_multiplier": 0.40,
-        "max_audit_credits_multiplier": 0.15,
+        "target_daily_credits": 120,
         "auto_upgrade_families": True,
         "known_model_ids": [],
     }
@@ -153,77 +150,57 @@ def parse_credits_multiplier(raw: Any) -> float:
 
 
 def parse_family_version(model_id: str, family: str) -> tuple[int, int, int] | None:
+    """Parse flagship (non-flash/non-lite) model version tuples for same-family upgrades."""
     low = model_id.lower()
-    if any(skip in low for skip in ("free", "preview", "image", "video", "dev", "highspeed", "paid")):
+    if any(skip in low for skip in ("flash", "lite", "free", "preview", "image", "video", "dev", "turbo")):
         return None
-    if family == "minimax":
-        if "flash" in low or "lite" in low:
-            return None
-        m = re.match(r"^minimax-m(\d+)(?:\.(\d+))?(?:-pro|-max)?$", low)
-        if not m:
-            return None
-        major = int(m.group(1))
-        minor = int(m.group(2) or 0)
-        tier = 2 if ("-pro" in low or "-max" in low) else 1
-        return (major, minor, tier)
-    if family == "kimi-flash":
-        m = re.match(r"^kimi-k(\d+)(?:\.(\d+))?-flash$", low)
-        if not m:
-            return None
-        return (int(m.group(1)), int(m.group(2) or 0), 1)
-    if family == "deepseek-flash":
-        m = re.match(r"^deepseek-v(\d+)(?:\.(\d+))?-flash$", low)
-        if not m:
-            return None
-        return (int(m.group(1)), int(m.group(2) or 0), 1)
     if family == "kimi":
-        if "flash" in low or "lite" in low:
-            return None
         m = re.match(r"^kimi-k(\d+)(?:\.(\d+))?(?:-(\d+))?(?:-pro|-max)?$", low)
         if not m:
             return None
         return (int(m.group(1)), int(m.group(2) or 0), 2 if ("-pro" in low or "-max" in low) else 1)
     if family == "glm":
-        if "flash" in low or "lite" in low:
-            return None
         m = re.match(r"^glm-(\d+)(?:\.(\d+))?(?:-pro|-max)?$", low)
+        if not m:
+            return None
+        return (int(m.group(1)), int(m.group(2) or 0), 2 if ("-pro" in low or "-max" in low) else 1)
+    if family == "qwen":
+        m = re.match(r"^qwen(\d+)(?:\.(\d+))?(?:-max|-pro)?$", low)
+        if not m:
+            return None
+        return (int(m.group(1)), int(m.group(2) or 0), 2 if ("-max" in low or "-pro" in low) else 1)
+    if family == "minimax":
+        if "highspeed" in low:
+            return None
+        m = re.match(r"^minimax-m(\d+)(?:\.(\d+))?(?:-pro|-max)?$", low)
         if not m:
             return None
         return (int(m.group(1)), int(m.group(2) or 0), 2 if ("-pro" in low or "-max" in low) else 1)
     return None
 
 
-def is_eligible_budget_model(model_obj: dict[str, Any], max_credits_mult: float) -> bool:
+def infer_family(model_id: str) -> str:
+    low = model_id.lower()
+    for prefix, fam in (("kimi-", "kimi"), ("glm-", "glm"), ("qwen", "qwen"), ("minimax-", "minimax")):
+        if low.startswith(prefix):
+            return fam
+    return ""
+
+
+def is_eligible_flagship_model(model_obj: dict[str, Any]) -> bool:
     if not model_obj.get("supportsToolCall"):
         return False
     if not model_obj.get("supportsReasoning"):
         return False
-    max_in = int(model_obj.get("maxInputTokens") or 0)
-    if max_in < 960_000:
+    if int(model_obj.get("maxInputTokens") or 0) < 960_000:
         return False
-    mult = parse_credits_multiplier(model_obj.get("credits"))
-    if mult <= 0.0 or mult > max_credits_mult + 1e-6:
+    if parse_credits_multiplier(model_obj.get("credits")) <= 0.0:
         return False
     reasoning = model_obj.get("reasoning") or {}
     supported = reasoning.get("supportedEfforts")
-    if isinstance(supported, list) and not any(e in supported for e in ("high", "xhigh", "max")):
+    if isinstance(supported, list) and not any(e in supported for e in ("xhigh", "max")):
         return False
     return True
-
-
-def infer_family(model_id: str) -> str:
-    low = model_id.lower()
-    if low.startswith("minimax-"):
-        return "minimax"
-    if low.startswith("kimi-") and "flash" in low:
-        return "kimi-flash"
-    if low.startswith("deepseek-") and "flash" in low:
-        return "deepseek-flash"
-    if low.startswith("kimi-"):
-        return "kimi"
-    if low.startswith("glm-"):
-        return "glm"
-    return ""
 
 
 def evaluate_live_models(
@@ -232,11 +209,9 @@ def evaluate_live_models(
     audit_model: str,
     fallback: str,
     known_ids: list[str],
-    max_primary_mult: float = 0.40,
-    max_audit_mult: float = 0.15,
     auto_upgrade: bool = True,
 ) -> tuple[str, str, str]:
-    """Query live Tencent /v3/config catalog to verify models and detect budget-safe upgrades."""
+    """Query live Tencent /v3/config catalog to verify models and auto-upgrade newer flagships."""
     tok = wb_env.get("CODEBUDDY_AUTH_TOKEN", "").strip()
     api_key = wb_env.get("CODEBUDDY_API_KEY", "").strip()
     headers = {
@@ -278,43 +253,43 @@ def evaluate_live_models(
     if new_models:
         print(f"NEW_MODELS_DETECTED: {json.dumps(new_models, ensure_ascii=False)}")
 
-    def resolve_best(current_id: str, max_mult: float) -> str:
+    def resolve_best(current_id: str) -> str:
         if not auto_upgrade:
             return current_id
         fam = infer_family(current_id)
         if not fam:
             return current_id
         cur_ver = parse_family_version(current_id, fam)
-        cur_exists = current_id in by_id and is_eligible_budget_model(by_id[current_id], max_mult)
+        cur_exists = current_id in by_id
         best_id = current_id
         best_ver = cur_ver or (0, 0, 0)
         for mid, mobj in by_id.items():
             ver = parse_family_version(mid, fam)
-            if not ver or not is_eligible_budget_model(mobj, max_mult):
+            if not ver or not is_eligible_flagship_model(mobj):
                 continue
             if (not cur_exists and ver >= best_ver) or (ver > best_ver):
                 best_id = mid
                 best_ver = ver
         if best_id != current_id:
             print(
-                f"MODEL_EVAL_AUTO_UPGRADE ({fam}, cap<={max_mult:.2f}x): {current_id} -> {best_id} "
+                f"MODEL_EVAL_AUTO_UPGRADE ({fam}): {current_id} -> {best_id} "
                 f"(credits={by_id[best_id].get('credits')}, maxInputTokens={by_id[best_id].get('maxInputTokens')})"
             )
         return best_id
 
-    chosen_primary = resolve_best(primary, max_primary_mult)
-    chosen_audit = resolve_best(audit_model, max_audit_mult)
-    chosen_fallback = resolve_best(fallback, max_audit_mult)
+    chosen_primary = resolve_best(primary)
+    chosen_audit = resolve_best(audit_model)
+    chosen_fallback = resolve_best(fallback)
 
-    for candidate_attr, fallback_chain in (
-        ("primary", [chosen_primary, "minimax-m4", "step-5", "mimo-v2.6-pro", "kimi-k3.2-flash", "deepseek-v4.1-flash"]),
-        ("audit", [chosen_audit, "kimi-k3.2-flash", "deepseek-v4.1-flash", "mimo-v2.6-pro"]),
-        ("fallback", [chosen_fallback, "kimi-k3.2-flash", "deepseek-v4.1-flash", "mimo-v2.6-pro"]),
+    for slot, chain in (
+        ("primary", [chosen_primary, "kimi-k3.1-pro", "qwen4-max", "glm-5.4", "minimax-m4"]),
+        ("audit", [chosen_audit, "glm-5.4", "qwen4-max", "minimax-m4"]),
+        ("fallback", [chosen_fallback, "qwen4-max", "minimax-m4", "deepseek-v4-pro"]),
     ):
-        picked = next((m for m in fallback_chain if m in by_id), fallback_chain[0])
-        if candidate_attr == "primary":
+        picked = next((m for m in chain if m in by_id), chain[0])
+        if slot == "primary":
             chosen_primary = picked
-        elif candidate_attr == "audit":
+        elif slot == "audit":
             chosen_audit = picked
         else:
             chosen_fallback = picked
@@ -376,25 +351,26 @@ def github_get_json(url: str, pat: str, timeout: int = 12) -> Any:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
-def fetch_github_text_file(repo_full_name: str, file_path: str, branch: str, pat: str) -> str:
+def fetch_github_text_file(repo_full_name: str, file_path: str, branch: str, pat: str, max_chars: int = 7500) -> str:
     url = f"https://api.github.com/repos/{repo_full_name}/contents/{file_path.lstrip('/')}?ref={branch}"
     try:
         obj = github_get_json(url, pat, timeout=10)
         if isinstance(obj, dict) and obj.get("encoding") == "base64" and obj.get("content"):
             raw = base64.b64decode(obj["content"]).decode("utf-8", errors="replace")
-            return raw[:6500]
+            return raw[:max_chars]
     except Exception:
         pass
     try:
         raw_url = f"https://raw.githubusercontent.com/{repo_full_name}/{branch}/{file_path.lstrip('/')}"
         req = urllib.request.Request(raw_url, headers={"User-Agent": "SelfHostCalc-WB-Runner/1.0"})
         with urllib.request.urlopen(req, timeout=10, context=ssl.create_default_context()) as resp:
-            return resp.read().decode("utf-8", errors="replace")[:6500]
+            return resp.read().decode("utf-8", errors="replace")[:max_chars]
     except Exception:
         return ""
 
 
 def enrich_repo_context(task_payload: dict[str, Any], pat: str, out_path: Path) -> None:
+    """Prefetch comprehensive upstream deployment manifests (root + docker/ + deploy/) at 0 credits."""
     task = task_payload.get("task", {})
     facts = task.get("repo_facts", {})
     repo_full_name = str(facts.get("repo_full_name", "")).strip()
@@ -425,11 +401,18 @@ def enrich_repo_context(task_payload: dict[str, Any], pat: str, out_path: Path) 
     candidate_names = [
         "compose.release.yml",
         "compose.yaml",
+        "compose.yml",
         "docker-compose.yml",
         "docker-compose.yaml",
+        "docker-compose.prod.yml",
         ".env.example",
         ".env.release.example",
         "Dockerfile",
+        "Makefile",
+        "package.json",
+        "pyproject.toml",
+        "go.mod",
+        "Cargo.toml",
         "README.en.md",
         "README.md",
     ]
@@ -440,10 +423,31 @@ def enrich_repo_context(task_payload: dict[str, Any], pat: str, out_path: Path) 
             chosen.append(name)
     for fname in root_files:
         low = fname.lower()
-        if any(k in low for k in ("compose", "docker", ".env")) and fname not in chosen:
+        if any(k in low for k in ("compose", "dockerfile", ".env")) and fname not in chosen:
             chosen.append(fname)
 
-    for fname in chosen[:6]:
+    # Inspect nested deployment directories (docker/, deploy/) where multi-container apps often place Compose files
+    for subdir in ("docker", "deploy"):
+        if subdir in root_set:
+            try:
+                sub_items = github_get_json(
+                    f"https://api.github.com/repos/{repo_full_name}/contents/{subdir}?ref={branch}",
+                    pat,
+                    timeout=8,
+                )
+                if isinstance(sub_items, list):
+                    for item in sub_items:
+                        if not isinstance(item, dict) or item.get("type") != "file":
+                            continue
+                        sname = str(item.get("name", ""))
+                        spath = str(item.get("path", ""))
+                        slow = sname.lower()
+                        if any(k in slow for k in ("compose", "dockerfile", ".env")) and spath not in chosen:
+                            chosen.insert(0, spath)
+            except Exception:
+                continue
+
+    for fname in chosen[:10]:
         content = fetch_github_text_file(repo_full_name, fname, branch, pat)
         if content.strip():
             extra["files"][fname] = content
@@ -465,10 +469,7 @@ def extract_result_envelope(parsed: Any) -> dict[str, Any] | None:
 
 
 def extract_reported_credits(parsed: Any) -> float:
-    """
-    Replicates CodeBuddy CLI's collectRequestCreditsFromHistory() to sum exact
-    server-reported WorkBuddy credits across history items without double-counting.
-    """
+    """Sum exact server-reported WorkBuddy credits across history items without double-counting."""
     if not isinstance(parsed, list):
         return 0.0
     entries: dict[str, float] = {}
@@ -511,10 +512,6 @@ def extract_reported_credits(parsed: Any) -> float:
 
 
 def detect_real_auth_error(stdout_text: str, stderr_text: str, meta: dict[str, Any] | None) -> tuple[bool, str]:
-    """
-    Strictly distinguish real Tencent gateway auth failures from ordinary content.
-    NEVER inspect a successful JSON conversation transcript for words like "unauthorized".
-    """
     if isinstance(meta, dict) and meta.get("type") == "result":
         if meta.get("is_error") is False and meta.get("subtype") == "success":
             return False, ""
@@ -543,7 +540,6 @@ def detect_real_auth_error(stdout_text: str, stderr_text: str, meta: dict[str, A
 
 
 def extract_json_fallback(stdout_text: str) -> dict[str, Any] | None:
-    """If codebuddy -p printed JSON instead of writing /tmp/wb_guide_output.json, extract it."""
     candidates: list[str] = [stdout_text.strip()]
     try:
         parsed = json.loads(stdout_text)
@@ -588,10 +584,10 @@ def invoke_codebuddy(
     prompt: str,
     model: str,
     fallback_model: str | None = None,
-    effort: str = "high",
+    effort: str = "max",
     context_window: str = "1m",
-    max_turns: int = 22,
-    timeout_sec: int = 480,
+    max_turns: int = 28,
+    timeout_sec: int = 540,
 ) -> tuple[int, str, str, bool, float]:
     cmd = [
         codebuddy_bin,
@@ -685,7 +681,6 @@ def invoke_with_fallback(
     timeout_sec: int,
     out_path: Path,
 ) -> tuple[str, str, float]:
-    """Run stage primary model first; on timeout/CLI error/no-valid-output, fail over to cheap fallback_model."""
     stdout_last = ""
     stderr_last = ""
     stage_credits = 0.0
@@ -755,15 +750,15 @@ def main() -> int:
     default_primary = os.environ.get("CODEBUDDY_MODEL", "").strip() or str(cfg_defaults["primary"])
     default_audit = os.environ.get("CODEBUDDY_AUDIT_MODEL", "").strip() or str(cfg_defaults["audit_model"])
     default_fallback = os.environ.get("CODEBUDDY_FALLBACK_MODEL", "").strip() or str(cfg_defaults["fallback"])
-    secondary_fallback = str(cfg_defaults.get("secondary_fallback") or "deepseek-v4.1-flash")
+    secondary_fallback = str(cfg_defaults.get("secondary_fallback") or "minimax-m4")
     default_effort = os.environ.get("CODEBUDDY_EFFORT", "").strip() or str(cfg_defaults["effort"])
     default_ctx = os.environ.get("CODEBUDDY_CONTEXT_WINDOW", "").strip() or str(cfg_defaults["context_window"])
 
     parser = argparse.ArgumentParser(description="Automated headless WorkBuddy runner for SelfHostCalc.")
     parser.add_argument("--repo", default="Super-cz/selfhost-ai-calc")
-    parser.add_argument("--model", default=default_primary, help=f"Pass-1 primary model ID (default: {default_primary})")
-    parser.add_argument("--audit-model", default=default_audit, help=f"Pass-2 SRE audit model ID (default: {default_audit})")
-    parser.add_argument("--fallback-model", default=default_fallback, help=f"Fallback model ID (default: {default_fallback})")
+    parser.add_argument("--model", default=default_primary, help=f"Pass-1 primary flagship model ID (default: {default_primary})")
+    parser.add_argument("--audit-model", default=default_audit, help=f"Pass-2 cross-vendor SRE audit model ID (default: {default_audit})")
+    parser.add_argument("--fallback-model", default=default_fallback, help=f"Fallback flagship model ID (default: {default_fallback})")
     parser.add_argument("--effort", default=default_effort, help=f"Reasoning effort level (default: {default_effort})")
     parser.add_argument("--context-window", default=default_ctx, help=f"Context window budget (default: {default_ctx})")
     parser.add_argument("--task-file", default="/tmp/wb_current_task.json")
@@ -793,8 +788,6 @@ def main() -> int:
             args.audit_model,
             args.fallback_model,
             cfg_defaults.get("known_model_ids") or [],
-            max_primary_mult=float(cfg_defaults.get("max_primary_credits_multiplier") or 0.40),
-            max_audit_mult=float(cfg_defaults.get("max_audit_credits_multiplier") or 0.15),
             auto_upgrade=bool(cfg_defaults.get("auto_upgrade_families", True)),
         )
     except PermissionError as auth_err:
@@ -850,29 +843,29 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="wb_work_") as tmpdir:
         workdir = Path(tmpdir)
-        pass1_prompt = f"""You are a senior DevOps & AI Infrastructure SRE building an authoritative, zero-fluff English technical guide for SelfHostCalc.
+        pass1_prompt = f"""You are a Principal AI Infrastructure & Linux Systems SRE authoring a flagship, production-grade English self-hosting guide and hardware sizing specification for SelfHostCalc.
 
-Task inputs already prefetched locally in /tmp (DO NOT make any external web or curl calls):
-1. `{task_path}` — Full target repository metadata, live OpenRouter LLM pricing snapshot, and `required_output_schema`.
-2. `{extra_ctx_path}` — Extra real repository files (Docker Compose variants, Dockerfile, .env templates, README/release tag) fetched directly from GitHub.
-3. `{style_ref_tmp}` — Reference example (`dify.json`) showing the expected depth, precision, structure, and engineering tone.
-4. `{helper_tmp}` — Strict validator script (`python3 {helper_tmp} validate {out_path}`).
+All upstream repository evidence is pre-staged locally in /tmp (do NOT invoke curl or external network requests):
+1. `{task_path}` — Target repository metadata, live OpenRouter LLM pricing snapshot, and `required_output_schema`.
+2. `{extra_ctx_path}` — Up to 10 real upstream deployment manifests (root & nested `docker/` or `deploy/` Compose files, Dockerfiles, `.env` templates, build manifests, README, and verified release tag).
+3. `{style_ref_tmp}` — Benchmark reference (`dify.json`) illustrating the required architectural depth and zero-fluff engineering rigor.
+4. `{helper_tmp}` — Strict validator (`python3 {helper_tmp} validate {out_path}`).
 
-CRITICAL REQUIREMENTS:
-- Work efficiently in minimal turns: read the 3 local input files in `/tmp`, write `{out_path}` directly, and validate immediately. Never run curl, git clone, or external network requests.
+QUALITY-FIRST REQUIREMENTS:
+- Read the 3 input files in `/tmp`, deeply analyze every real container, runtime dependency, database, cache, vector store, port binding, and volume mount, then write `{out_path}` directly.
 - `slug` MUST be `{target_slug}` verbatim.
 - `category` MUST be one of: Workflow Automation, AI Agents, LLM Inference, AI Gateway, RAG & Vector DB, MCP Servers.
-- `verified_version`: use the real release tag/version from `{extra_ctx_path}` or repo facts (never invent fake versions).
-- `hardware_profile`: calculate realistic RAM, vCPU, disk, GPU requirement (`requires_gpu`), `memory_breakdown_gb` (`app_core`, `database_cache`, `vector_index`, `os_headroom` summing closely to `base_ram_gb`), `gpu_vram_tiers`, and `saas_cloud_equivalent_usd_mo` grounded in actual detected services (e.g. Postgres, Redis, MinIO, Java/Go/Python runtimes, vector stores).
-- `docker_compose_template`: base `compose_yaml` strictly on real images, build contexts, ports, and env vars seen in the repository context; bind published ports safely to `127.0.0.1` where appropriate; include at least 2 real `env_vars` and a matching `reverse_proxy_caddyfile`.
-- `verdict_150w`: 130–175 words crisp engineering verdict (minimum RAM floor, who should self-host vs skip, primary operational catch).
-- `architecture_notes`: 220–350 words dissecting memory footprint, runtime bottlenecks, persistence, queue/index spikes, and OOM pitfalls.
-- `deployment_steps` (>= 3 concrete steps with copy-pasteable commands), `troubleshooting` (>= 4 concrete error signatures + root cause + fix commands), and `faqs` (>= 4 substantive technical Q&As).
-- Total substantive English words MUST be >= 850 words. Never include TODO, TBD, Lorem Ipsum, or placeholder strings.
+- `verified_version`: use the exact release tag/version from `{extra_ctx_path}` or repo facts (never hallucinate version numbers).
+- `hardware_profile`: derive an honest, empirical production sizing model (`base_ram_gb`, `per_10_users_ram_gb`, `base_vcpu`, `base_disk_gb`, `requires_gpu`, `memory_breakdown_gb` whose 4 components sum accurately to `base_ram_gb`, `gpu_vram_tiers`, and `saas_cloud_equivalent_usd_mo`) grounded in actual runtime memory footprints (JVM heap, Node V8, Go GOMEMLIMIT, Python Gunicorn/Celery workers, Postgres shared_buffers, Redis/Qdrant indexes).
+- `docker_compose_template`: craft a clean, hardened `compose_yaml` faithful to real upstream image names, ports, healthchecks, volumes, and environment variables; bind published host ports to `127.0.0.1` by default; document 4–8 critical `env_vars` and provide an exact matching `reverse_proxy_caddyfile` (including path-splitting or WebSocket headers if the upstream architecture requires them).
+- `verdict_150w`: 135–175 words of decisive, opinionated SRE guidance (exact RAM floor where OOM happens, when to self-host vs use managed SaaS, and the #1 operational pitfall).
+- `architecture_notes`: 260–400 words dissecting process topology, memory spikes under load, persistence guarantees, and scaling bottlenecks.
+- `deployment_steps` (3–5 concrete, copy-pasteable production steps including preflight/health verification), `troubleshooting` (4–6 real error signatures with root cause and exact diagnostic/fix commands), and `faqs` (4–6 high-intent technical Q&As).
+- Target 1,100–2,200 substantive English words with zero filler, zero clichés, and zero placeholders (no TODO/TBD/Lorem Ipsum).
 
 After writing `{out_path}`, run:
 `python3 {helper_tmp} validate {out_path}`
-and fix any reported issues until `VALIDATION_OK` is printed."""
+and resolve any issues until `VALIDATION_OK` is printed."""
 
         try:
             _, _, p1_credits = invoke_with_fallback(
@@ -885,8 +878,8 @@ and fix any reported issues until `VALIDATION_OK` is printed."""
                 fallback_model=fallback_model,
                 effort=args.effort,
                 context_window=args.context_window,
-                max_turns=22,
-                timeout_sec=480,
+                max_turns=28,
+                timeout_sec=540,
                 out_path=out_path,
             )
             total_credits += p1_credits
@@ -905,20 +898,15 @@ and fix any reported issues until `VALIDATION_OK` is printed."""
         if valid1:
             pass1_backup = out_path.read_text(encoding="utf-8")
 
-        # Pass 2: Cost-efficient SRE Audit on Flash model (x0.10 credits), skipped if Pass-1 hit credit breaker & is already valid
-        if out_path.exists() and valid1 and total_credits >= 55.0:
-            print(
-                f"CREDIT_CIRCUIT_BREAKER: Pass 1 already spent {total_credits:.2f} credits and output is VALIDATION_OK; "
-                "skipping Pass 2 to protect daily <150 credit budget."
-            )
-        elif out_path.exists():
-            pass2_prompt = f"""Perform a fast, focused SRE Technical Audit on `{out_path}` against `{task_path}` and `{extra_ctx_path}` (do NOT access the internet).
+        # Pass 2 ALWAYS runs on an independent cross-vendor flagship model for adversarial SRE verification
+        if out_path.exists():
+            pass2_prompt = f"""You are an independent Principal SRE Reviewer performing an adversarial technical audit and quality upgrade on `{out_path}` against the primary upstream source files in `{task_path}` and `{extra_ctx_path}` (do NOT access external URLs).
 
-Verify and refine `{out_path}` in-place in <= 8 turns:
-1. Cross-check `docker_compose_template.compose_yaml`, `default_port`, `env_vars`, and `reverse_proxy_caddyfile` for exact port consistency and factual fidelity to the real repository (no hallucinated Docker images, ports, or env variable names).
-2. Confirm `hardware_profile.memory_breakdown_gb` sums accurately to `base_ram_gb`, and `base_vcpu` / `base_disk_gb` align with production reality.
-3. Ensure all 4+ `troubleshooting` items have realistic error signatures and executable fix commands, total substantive English words >= 850, and zero placeholder text.
-4. Run `python3 {helper_tmp} validate {out_path}` and ensure output is `VALIDATION_OK`."""
+Audit and upgrade `{out_path}` in-place:
+1. Factual & Manifest Audit: Cross-verify every Docker image name/tag, build context, container port, host loopback port (`127.0.0.1`), volume path, healthcheck command, and environment variable in `docker_compose_template` against `{extra_ctx_path}`. Eliminate any discrepancy between `default_port`, `compose_yaml`, `deployment_steps`, and `reverse_proxy_caddyfile`.
+2. Sizing Math Audit: Verify `hardware_profile.memory_breakdown_gb` (`app_core + database_cache + vector_index + os_headroom`) equals `base_ram_gb`, and confirm `requires_gpu` and `base_vcpu` reflect the actual runtime stack.
+3. Editorial & SRE Depth Upgrade: Tighten `verdict_150w` so every sentence carries concrete technical signal; enrich `architecture_notes` and `troubleshooting` with real-world failure modes (permissions, migrations, OOM/cgroup limits, reverse-proxy WebSockets/CORS) and verified shell commands. Ensure >= 1,100 substantive English words and zero placeholder strings.
+4. Run `python3 {helper_tmp} validate {out_path}` and confirm `VALIDATION_OK`."""
             try:
                 _, _, p2_credits = invoke_with_fallback(
                     stage_name="Pass-2",
@@ -930,8 +918,8 @@ Verify and refine `{out_path}` in-place in <= 8 turns:
                     fallback_model=audit_fallback,
                     effort=args.effort,
                     context_window=args.context_window,
-                    max_turns=12,
-                    timeout_sec=240,
+                    max_turns=18,
+                    timeout_sec=420,
                     out_path=out_path,
                 )
                 total_credits += p2_credits
@@ -952,7 +940,7 @@ Verify and refine `{out_path}` in-place in <= 8 turns:
                         out_path.write_text(pass1_backup, encoding="utf-8")
                         print("Restored valid Pass 1 backup after Pass 2 exception.")
 
-        # Final validation + up to 1 low-cost repair pass
+        # Final validation + up to 1 flagship repair pass
         valid, val_msg = run_validate(out_path)
         if not valid:
             repair_prompt = f"""The generated guide file `{out_path}` failed strict schema/content validation with:
@@ -971,8 +959,8 @@ Read `{task_path}`, `{extra_ctx_path}`, and `{style_ref_tmp}`. Fix `{out_path}` 
                     fallback_model=audit_fallback,
                     effort=args.effort,
                     context_window=args.context_window,
-                    max_turns=10,
-                    timeout_sec=240,
+                    max_turns=12,
+                    timeout_sec=300,
                     out_path=out_path,
                 )
                 total_credits += rep_credits

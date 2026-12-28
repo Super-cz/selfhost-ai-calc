@@ -43,14 +43,16 @@ This runbook is executed every Sunday at `09:15 Asia/Shanghai` by an Antigravity
    *(If older than 12 hours, run `gh workflow run weekly-patrol.yml -R Super-cz/selfhost-ai-calc -f skip_email=true` and wait for completion.)*
 2. Read the JSON report printed in the run log (`gh run view <run_id> -R Super-cz/selfhost-ai-calc --log`), specifically `workbuddy_models.token_status`, `workbuddy_models.new_models`, and `workbuddy_models.live_models`.
 3. Compare live models against `config/pipeline.json` (`workbuddy_models.primary`, `audit_model`, `fallback`, `effort`, `context_window`, `known_model_ids`):
-   - **Target Policy (Strict Daily Credit Budget `< 150` credits/day, target `~70–115` credits/day across 2 guides/day)**:
-     - Pass-1 Primary model: cost-efficient flagship coding/agent reasoning model with credit multiplier **`0 < credits <= 0.40x`** (currently `minimax-m4` at `x0.35`, `1M` input, `128K` output). NEVER switch to `> 0.40x` models (such as `0.69x` or `0.97x`) unless daily task count is correspondingly lowered so daily spend stays strictly `< 150` credits/day!
-     - Pass-2 SRE Audit & Fallback model: fast 1M-context reasoning Flash model with credit multiplier **`0 < credits <= 0.15x`** (currently `kimi-k3.2-flash` at `x0.10`, secondary fallback `deepseek-v4.1-flash` at `x0.11`).
-     - Both models MUST keep `effort = "high"`, `context_window = "1m"`, `supportsToolCall = true`, `supportsReasoning = true`, `--disallowedTools WebFetch,WebSearch`, and positive credit multiplier (`credits > 0`, never free `x0.00`).
-4. If a clearly better flagship model is available:
-   - Update `config/pipeline.json` (`primary`/`fallback`, `evaluated_at_utc`, `evaluation_note`, `known_model_ids`) and `.github/workflows/workbuddy-generate.yml` defaults.
+   - **Target Policy (Quality-First: 1 Curated Flagship Guide/Day, `~120` credits/day steady state — NO quantity padding, NO rigid low-tier multiplier locks)**:
+     - Daily cadence: keep `cruise_daily_tasks = 1` so every credit goes into deep upstream manifest verification and cross-vendor Principal SRE engineering rigor rather than padding article count.
+     - Pass-1 Primary model: top frontier coding & architecture reasoning flagship (currently `kimi-k3.1-pro` at `x0.97`, `effort = "max"`, `context_window = "1m"`).
+     - Pass-2 Cross-Vendor Adversarial SRE Audit model: independent top flagship from a different vendor family (currently `glm-5.4` at `x0.69`, `effort = "max"`, `context_window = "1m"`; fallback `qwen4-max` 2.4T at `x0.53` / `minimax-m4` at `x0.35`).
+     - Combined 1-guide/day spend naturally lands around `~115–130` credits/day (`~72–78` credits Pass 1 + `~45–50` credits Pass 2), matching the daily WorkBuddy credit inflow without skipping Pass 2.
+     - All active models MUST support `supportsToolCall = true`, `supportsReasoning = true`, `maxInputTokens >= 960000`, `--disallowedTools WebFetch,WebSearch`, and positive credit multiplier (`credits > 0`, never free `x0.00`).
+4. If a clearly stronger frontier flagship model is released in the catalog (e.g., newer Kimi Pro, GLM-5.x+, Qwen-Max, or DeepSeek/MiniMax flagship with 1M context and superior coding/reasoning):
+   - Update `config/pipeline.json` (`primary`/`audit_model`/`fallback`, `evaluated_at_utc`, `evaluation_note`, `known_model_ids`) and `.github/workflows/workbuddy-generate.yml` defaults while keeping daily steady spend around `~110–140` credits/day on 1 flagship guide/day.
    - Commit, push to `main`, and trigger a 1-task smoke verification (`gh workflow run workbuddy-generate.yml -R Super-cz/selfhost-ai-calc -f tasks_to_run=1`) to confirm the upgraded model produces a `VALIDATION_OK` + `PUBLISHED_OK` guide cleanly.
-5. If new models appeared in `new_models` but were evaluated as NOT better than current primary/fallback, update `known_model_ids` and `evaluated_at_utc` in `config/pipeline.json` and push so they are not repeatedly flagged.
+5. If new models appeared in `new_models` but were evaluated as NOT better than current flagships, update `known_model_ids` and `evaluated_at_utc` in `config/pipeline.json` and push so they are not repeatedly flagged.
 
 ---
 

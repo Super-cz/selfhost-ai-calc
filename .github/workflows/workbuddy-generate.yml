@@ -2,7 +2,7 @@ name: WorkBuddy Automated Guide Generator
 
 on:
   schedule:
-    - cron: '23 7,13,19 * * *'
+    - cron: '23 7,15 * * *'
   workflow_dispatch:
     inputs:
       tasks_to_run:
@@ -15,24 +15,24 @@ on:
           - '2'
           - '3'
       model:
-        description: 'Pass-1 Primary WorkBuddy model ID (default: minimax-m4, x0.35 credits)'
+        description: 'Pass-1 Primary Flagship Model ID (default: kimi-k3.1-pro)'
         required: false
-        default: 'minimax-m4'
+        default: 'kimi-k3.1-pro'
         type: string
       audit_model:
-        description: 'Pass-2 SRE Audit WorkBuddy model ID (default: kimi-k3.2-flash, x0.10 credits)'
+        description: 'Pass-2 Cross-Vendor SRE Audit Model ID (default: glm-5.4)'
         required: false
-        default: 'kimi-k3.2-flash'
+        default: 'glm-5.4'
         type: string
       fallback_model:
-        description: 'Fallback WorkBuddy model ID (default: kimi-k3.2-flash, x0.10 credits)'
+        description: 'Fallback Flagship Model ID (default: qwen4-max)'
         required: false
-        default: 'kimi-k3.2-flash'
+        default: 'qwen4-max'
         type: string
       effort:
-        description: 'Reasoning effort level (default: high)'
+        description: 'Reasoning effort level (default: max)'
         required: false
-        default: 'high'
+        default: 'max'
         type: string
       context_window:
         description: 'Context window budget (default: 1m)'
@@ -50,7 +50,7 @@ concurrency:
 jobs:
   generate:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -76,10 +76,10 @@ jobs:
           CODEBUDDY_AUTH_TOKEN: ${{ secrets.CODEBUDDY_AUTH_TOKEN }}
           CODEBUDDY_API_KEY: ${{ secrets.CODEBUDDY_API_KEY }}
           CODEBUDDY_INTERNET_ENVIRONMENT: internal
-          CODEBUDDY_MODEL: ${{ inputs.model || 'minimax-m4' }}
-          CODEBUDDY_AUDIT_MODEL: ${{ inputs.audit_model || 'kimi-k3.2-flash' }}
-          CODEBUDDY_FALLBACK_MODEL: ${{ inputs.fallback_model || 'kimi-k3.2-flash' }}
-          CODEBUDDY_EFFORT: ${{ inputs.effort || 'high' }}
+          CODEBUDDY_MODEL: ${{ inputs.model || 'kimi-k3.1-pro' }}
+          CODEBUDDY_AUDIT_MODEL: ${{ inputs.audit_model || 'glm-5.4' }}
+          CODEBUDDY_FALLBACK_MODEL: ${{ inputs.fallback_model || 'qwen4-max' }}
+          CODEBUDDY_EFFORT: ${{ inputs.effort || 'max' }}
           CODEBUDDY_CONTEXT_WINDOW: ${{ inputs.context_window || '1m' }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}

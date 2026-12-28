@@ -59,10 +59,10 @@ def gh_api_json(path: str, token: str) -> Any:
 
 def check_workbuddy_catalog(pipeline_cfg: dict[str, Any]) -> dict[str, Any]:
     wm = pipeline_cfg.get("workbuddy_models") or {}
-    primary = str(wm.get("primary", "minimax-m4"))
-    audit_model = str(wm.get("audit_model", "kimi-k3.2-flash"))
-    fallback = str(wm.get("fallback", "kimi-k3.2-flash"))
-    effort = str(wm.get("effort", "high"))
+    primary = str(wm.get("primary", "kimi-k3.1-pro"))
+    audit_model = str(wm.get("audit_model", "glm-5.4"))
+    fallback = str(wm.get("fallback", "qwen4-max"))
+    effort = str(wm.get("effort", "max"))
     ctx_win = str(wm.get("context_window", "1m"))
     known_ids = set(wm.get("known_model_ids") or [])
 
@@ -253,7 +253,10 @@ def send_weekly_email(report: dict[str, Any], skip_email: bool) -> None:
         return
 
     wb = report["workbuddy_models"]
-    wb_summary = f"首轮主模型 {wb['primary']} / 二轮校验&兜底 {wb.get('audit_model', wb['fallback'])}（思考={wb['effort']}, 上下文={wb['context_window']}, Token={wb['token_status']}）"
+    wb_summary = (
+        f"首轮旗舰 {wb['primary']} + 跨厂商二轮精审 {wb.get('audit_model', 'glm-5.4')} / "
+        f"兜底 {wb['fallback']}（思考={wb['effort']}, 上下文={wb['context_window']}, Token={wb['token_status']}）"
+    )
     custom_subject = os.environ.get("CUSTOM_SUBJECT", "").strip()
     custom_note = os.environ.get("CUSTOM_NOTE", "").strip()
     alert_text = "\n".join(report["alerts"]) if report["alerts"] else "✅ 本周全链路运行正常（站点 200、Actions 健康、内容持续更新）。"
