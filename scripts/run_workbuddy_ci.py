@@ -3,13 +3,13 @@
 Automated Headless WorkBuddy (@tencent-ai/codebuddy-code) CI Runner for SelfHostCalc.
 Pure Python 3.12 standard library only.
 
-Features:
-- Primary model: Kimi K3.1 Pro (kimi-k3.1-pro) with max effort + 1M context window.
-- Fallback model: GLM-5.4 (glm-5.4) with identical max effort + 1M context window,
-  passed both via CLI --fallback-model and automatic Python-level failover on errors/timeouts.
-- Live /v3/config model evaluation: detects newer same-family flagship upgrades & new models.
-- Accurate auth-error detection: never false-triggers on successful JSON transcripts containing
-  words like "unauthorized".
+Credit-Budgeted Split-Tier Architecture (target ~70-115 credits/day, strictly <150/day):
+- Pass 1 (Deep Engineering Draft): MiniMax-M4 (minimax-m4, x0.35 credits, 1M ctx, 128K out).
+- Pass 2 (SRE Technical Audit) & Fallback: Kimi-K3.2-Flash (kimi-k3.2-flash, x0.10 credits, 1M ctx, 128K out),
+  with secondary fallback DeepSeek-V4.1-Flash (deepseek-v4.1-flash, x0.11 credits).
+- Disables WebFetch/WebSearch built-in tools to prevent extra '网页内容分析' credit charges & timeouts.
+- Extracts exact server-billed credits from CLI JSON output and enforces per-guide credit circuit breakers
+  and multiplier caps on automatic model upgrades.
 """
 
 from __future__ import annotations
@@ -56,10 +56,14 @@ STRICT_AUTH_ERROR_MARKERS = (
 
 def load_pipeline_model_defaults() -> dict[str, Any]:
     defaults: dict[str, Any] = {
-        "primary": "kimi-k3.1-pro",
-        "fallback": "glm-5.4",
-        "effort": "max",
+        "primary": "minimax-m4",
+        "audit_model": "kimi-k3.2-flash",
+        "fallback": "kimi-k3.2-flash",
+        "secondary_fallback": "deepseek-v4.1-flash",
+        "effort": "high",
         "context_window": "1m",
+        "max_primary_credits_multiplier": 0.40,
+        "max_audit_credits_multiplier": 0.15,
         "auto_upgrade_families": True,
         "known_model_ids": [],
     }
@@ -68,7 +72,7 @@ def load_pipeline_model_defaults() -> dict[str, Any]:
             cfg = json.loads(PIPELINE_CFG_PATH.read_text(encoding="utf-8"))
             wm = cfg.get("workbuddy_models")
             if isinstance(wm, dict):
-                for k in ("primary", "fallback", "effort", "context_window", "auto_upgrade_families", "known_model_ids"):
+                for k in tuple(defaults.keys()):
                     if wm.get(k) not in (None, ""):
                         defaults[k] = wm[k]
     except Exception:
@@ -150,52 +154,89 @@ def parse_credits_multiplier(raw: Any) -> float:
 
 def parse_family_version(model_id: str, family: str) -> tuple[int, int, int] | None:
     low = model_id.lower()
-    if any(skip in low for skip in ("flash", "lite", "free", "preview", "image", "video", "dev", "turbo")):
+    if any(skip in low for skip in ("free", "preview", "image", "video", "dev", "highspeed", "paid")):
         return None
+    if family == "minimax":
+        if "flash" in low or "lite" in low:
+            return None
+        m = re.match(r"^minimax-m(\d+)(?:\.(\d+))?(?:-pro|-max)?$", low)
+        if not m:
+            return None
+        major = int(m.group(1))
+        minor = int(m.group(2) or 0)
+        tier = 2 if ("-pro" in low or "-max" in low) else 1
+        return (major, minor, tier)
+    if family == "kimi-flash":
+        m = re.match(r"^kimi-k(\d+)(?:\.(\d+))?-flash$", low)
+        if not m:
+            return None
+        return (int(m.group(1)), int(m.group(2) or 0), 1)
+    if family == "deepseek-flash":
+        m = re.match(r"^deepseek-v(\d+)(?:\.(\d+))?-flash$", low)
+        if not m:
+            return None
+        return (int(m.group(1)), int(m.group(2) or 0), 1)
     if family == "kimi":
+        if "flash" in low or "lite" in low:
+            return None
         m = re.match(r"^kimi-k(\d+)(?:\.(\d+))?(?:-(\d+))?(?:-pro|-max)?$", low)
         if not m:
             return None
-        major = int(m.group(1))
-        minor = int(m.group(2) or 0)
-        tier = 2 if ("-pro" in low or "-max" in low) else 1
-        return (major, minor, tier)
+        return (int(m.group(1)), int(m.group(2) or 0), 2 if ("-pro" in low or "-max" in low) else 1)
     if family == "glm":
+        if "flash" in low or "lite" in low:
+            return None
         m = re.match(r"^glm-(\d+)(?:\.(\d+))?(?:-pro|-max)?$", low)
         if not m:
             return None
-        major = int(m.group(1))
-        minor = int(m.group(2) or 0)
-        tier = 2 if ("-pro" in low or "-max" in low) else 1
-        return (major, minor, tier)
+        return (int(m.group(1)), int(m.group(2) or 0), 2 if ("-pro" in low or "-max" in low) else 1)
     return None
 
 
-def is_eligible_flagship_model(model_obj: dict[str, Any]) -> bool:
+def is_eligible_budget_model(model_obj: dict[str, Any], max_credits_mult: float) -> bool:
     if not model_obj.get("supportsToolCall"):
         return False
     if not model_obj.get("supportsReasoning"):
         return False
     max_in = int(model_obj.get("maxInputTokens") or 0)
-    if max_in < 1_000_000:
+    if max_in < 960_000:
         return False
-    if parse_credits_multiplier(model_obj.get("credits")) <= 0:
+    mult = parse_credits_multiplier(model_obj.get("credits"))
+    if mult <= 0.0 or mult > max_credits_mult + 1e-6:
         return False
     reasoning = model_obj.get("reasoning") or {}
     supported = reasoning.get("supportedEfforts")
-    if isinstance(supported, list) and "max" not in supported:
+    if isinstance(supported, list) and not any(e in supported for e in ("high", "xhigh", "max")):
         return False
     return True
+
+
+def infer_family(model_id: str) -> str:
+    low = model_id.lower()
+    if low.startswith("minimax-"):
+        return "minimax"
+    if low.startswith("kimi-") and "flash" in low:
+        return "kimi-flash"
+    if low.startswith("deepseek-") and "flash" in low:
+        return "deepseek-flash"
+    if low.startswith("kimi-"):
+        return "kimi"
+    if low.startswith("glm-"):
+        return "glm"
+    return ""
 
 
 def evaluate_live_models(
     wb_env: dict[str, str],
     primary: str,
+    audit_model: str,
     fallback: str,
     known_ids: list[str],
+    max_primary_mult: float = 0.40,
+    max_audit_mult: float = 0.15,
     auto_upgrade: bool = True,
-) -> tuple[str, str]:
-    """Query live Tencent /v3/config catalog to verify configured models and detect upgrades."""
+) -> tuple[str, str, str]:
+    """Query live Tencent /v3/config catalog to verify models and detect budget-safe upgrades."""
     tok = wb_env.get("CODEBUDDY_AUTH_TOKEN", "").strip()
     api_key = wb_env.get("CODEBUDDY_API_KEY", "").strip()
     headers = {
@@ -211,7 +252,7 @@ def evaluate_live_models(
     elif api_key:
         headers["X-Api-Key"] = api_key
     else:
-        return primary, fallback
+        return primary, audit_model, fallback
 
     try:
         req = urllib.request.Request(COPILOT_CONFIG_URL, headers=headers, method="GET")
@@ -219,17 +260,17 @@ def evaluate_live_models(
             obj = json.loads(resp.read().decode("utf-8", errors="replace"))
     except urllib.error.HTTPError as err:
         if err.code == 401:
-            raise PermissionError(f"401 Authentication required on /v3/config (HTTP 401)")
+            raise PermissionError("401 Authentication required on /v3/config (HTTP 401)")
         print(f"Live model catalog check skipped (HTTP {err.code}).")
-        return primary, fallback
+        return primary, audit_model, fallback
     except Exception as exc:
         print(f"Live model catalog check skipped ({exc}).")
-        return primary, fallback
+        return primary, audit_model, fallback
 
     data = obj.get("data") if isinstance(obj.get("data"), dict) else obj
     models = data.get("models") if isinstance(data, dict) else None
     if not isinstance(models, list) or not models:
-        return primary, fallback
+        return primary, audit_model, fallback
 
     by_id = {str(m.get("id")): m for m in models if isinstance(m, dict) and m.get("id")}
     known_set = set(known_ids or [])
@@ -237,37 +278,48 @@ def evaluate_live_models(
     if new_models:
         print(f"NEW_MODELS_DETECTED: {json.dumps(new_models, ensure_ascii=False)}")
 
-    if not auto_upgrade:
-        return primary, fallback
-
-    def resolve_best(current_id: str, family: str) -> str:
-        cur_ver = parse_family_version(current_id, family)
-        cur_exists = current_id in by_id
+    def resolve_best(current_id: str, max_mult: float) -> str:
+        if not auto_upgrade:
+            return current_id
+        fam = infer_family(current_id)
+        if not fam:
+            return current_id
+        cur_ver = parse_family_version(current_id, fam)
+        cur_exists = current_id in by_id and is_eligible_budget_model(by_id[current_id], max_mult)
         best_id = current_id
         best_ver = cur_ver or (0, 0, 0)
         for mid, mobj in by_id.items():
-            ver = parse_family_version(mid, family)
-            if not ver or not is_eligible_flagship_model(mobj):
+            ver = parse_family_version(mid, fam)
+            if not ver or not is_eligible_budget_model(mobj, max_mult):
                 continue
             if (not cur_exists and ver >= best_ver) or (ver > best_ver):
                 best_id = mid
                 best_ver = ver
         if best_id != current_id:
             print(
-                f"MODEL_EVAL_AUTO_UPGRADE ({family}): {current_id} -> {best_id} "
+                f"MODEL_EVAL_AUTO_UPGRADE ({fam}, cap<={max_mult:.2f}x): {current_id} -> {best_id} "
                 f"(credits={by_id[best_id].get('credits')}, maxInputTokens={by_id[best_id].get('maxInputTokens')})"
             )
         return best_id
 
-    chosen_primary = resolve_best(primary, "kimi") if primary.startswith("kimi-") else primary
-    chosen_fallback = resolve_best(fallback, "glm") if fallback.startswith("glm-") else fallback
-    if chosen_primary not in by_id:
-        print(f"WARNING: Primary model '{chosen_primary}' absent from live catalog; promoting fallback '{chosen_fallback}'.")
-        chosen_primary = chosen_fallback if chosen_fallback in by_id else "deep-model"
-    if chosen_fallback not in by_id:
-        chosen_fallback = "glm-5.3" if "glm-5.3" in by_id else "deep-model"
+    chosen_primary = resolve_best(primary, max_primary_mult)
+    chosen_audit = resolve_best(audit_model, max_audit_mult)
+    chosen_fallback = resolve_best(fallback, max_audit_mult)
 
-    return chosen_primary, chosen_fallback
+    for candidate_attr, fallback_chain in (
+        ("primary", [chosen_primary, "minimax-m4", "step-5", "mimo-v2.6-pro", "kimi-k3.2-flash", "deepseek-v4.1-flash"]),
+        ("audit", [chosen_audit, "kimi-k3.2-flash", "deepseek-v4.1-flash", "mimo-v2.6-pro"]),
+        ("fallback", [chosen_fallback, "kimi-k3.2-flash", "deepseek-v4.1-flash", "mimo-v2.6-pro"]),
+    ):
+        picked = next((m for m in fallback_chain if m in by_id), fallback_chain[0])
+        if candidate_attr == "primary":
+            chosen_primary = picked
+        elif candidate_attr == "audit":
+            chosen_audit = picked
+        else:
+            chosen_fallback = picked
+
+    return chosen_primary, chosen_audit, chosen_fallback
 
 
 def send_auth_alert_email(detail: str) -> None:
@@ -412,6 +464,52 @@ def extract_result_envelope(parsed: Any) -> dict[str, Any] | None:
     return None
 
 
+def extract_reported_credits(parsed: Any) -> float:
+    """
+    Replicates CodeBuddy CLI's collectRequestCreditsFromHistory() to sum exact
+    server-reported WorkBuddy credits across history items without double-counting.
+    """
+    if not isinstance(parsed, list):
+        return 0.0
+    entries: dict[str, float] = {}
+    for idx, item in enumerate(parsed):
+        if not isinstance(item, dict):
+            continue
+        pd = item.get("providerData")
+        if not isinstance(pd, dict):
+            continue
+        is_credit_item = item.get("type") == "credit-usage"
+        credit_val: Any = None
+        if is_credit_item:
+            credit_val = pd.get("credit")
+            if credit_val is None:
+                for sub_key in ("billingUsage", "rawUsage", "usage"):
+                    sub = pd.get(sub_key)
+                    if isinstance(sub, dict) and sub.get("credit") is not None:
+                        credit_val = sub.get("credit")
+                        break
+        else:
+            for sub_key in ("rawUsage", "usage"):
+                sub = pd.get(sub_key)
+                if isinstance(sub, dict) and sub.get("credit") is not None:
+                    credit_val = sub.get("credit")
+                    break
+            if credit_val is None:
+                credit_val = pd.get("credit")
+        if not isinstance(credit_val, (int, float)) or isinstance(credit_val, bool) or credit_val <= 0:
+            continue
+        req_id = str(pd.get("conversationRequestId") or pd.get("requestId") or "")
+        if is_credit_item:
+            slot = f"stage:{pd.get('stageId') or f'#{idx}'}"
+        else:
+            slot = f"message:{pd.get('messageId') or f'#{idx}'}"
+        key = slot if slot.startswith("stage:team:") else f"{req_id}\n{slot}"
+        prev = entries.get(key, 0.0)
+        if credit_val > prev:
+            entries[key] = float(credit_val)
+    return round(sum(entries.values()), 2)
+
+
 def detect_real_auth_error(stdout_text: str, stderr_text: str, meta: dict[str, Any] | None) -> tuple[bool, str]:
     """
     Strictly distinguish real Tencent gateway auth failures from ordinary content.
@@ -437,7 +535,6 @@ def detect_real_auth_error(stdout_text: str, stderr_text: str, meta: dict[str, A
                 return True, err_blob.strip()[:1200]
             return False, ""
 
-    # Plain-text CLI exit before JSON output (e.g. "401 Authentication required. Please use /login...")
     sample = ((stdout_text or "")[:1500] + "\n" + (stderr_text or "")[:1500]).strip()
     low = sample.lower()
     if any(marker in low for marker in STRICT_AUTH_ERROR_MARKERS) or re.search(r'"code"\s*:\s*12153\b', low):
@@ -491,11 +588,11 @@ def invoke_codebuddy(
     prompt: str,
     model: str,
     fallback_model: str | None = None,
-    effort: str = "max",
+    effort: str = "high",
     context_window: str = "1m",
-    max_turns: int = 28,
-    timeout_sec: int = 600,
-) -> tuple[int, str, str, bool]:
+    max_turns: int = 22,
+    timeout_sec: int = 480,
+) -> tuple[int, str, str, bool, float]:
     cmd = [
         codebuddy_bin,
         "-p",
@@ -508,6 +605,8 @@ def invoke_codebuddy(
         context_window,
         "--max-turns",
         str(max_turns),
+        "--disallowedTools",
+        "WebFetch,WebSearch",
         "--output-format",
         "json",
         "--no-session-persistence",
@@ -519,7 +618,8 @@ def invoke_codebuddy(
 
     print(
         f"Invoking WorkBuddy CLI: model={model}, fallback={fallback_model or 'none'}, "
-        f"effort={effort}, context_window={context_window}, max_turns={max_turns}, cwd={workdir}"
+        f"effort={effort}, context_window={context_window}, max_turns={max_turns}, "
+        f"disallowedTools=WebFetch,WebSearch, cwd={workdir}"
     )
     proc = subprocess.run(
         cmd,
@@ -531,6 +631,7 @@ def invoke_codebuddy(
         timeout=timeout_sec,
     )
 
+    parsed: Any = None
     meta: dict[str, Any] | None = None
     try:
         parsed = json.loads(proc.stdout or "")
@@ -538,6 +639,7 @@ def invoke_codebuddy(
     except Exception:
         meta = None
 
+    reported_credits = extract_reported_credits(parsed)
     is_auth_err, auth_detail = detect_real_auth_error(proc.stdout or "", proc.stderr or "", meta)
     if is_auth_err:
         raise PermissionError(auth_detail)
@@ -546,7 +648,10 @@ def invoke_codebuddy(
     if isinstance(meta, dict):
         if meta.get("is_error"):
             cli_is_error = True
-            print(f"WorkBuddy CLI reported is_error=True (model={model}): {str(meta.get('errors') or meta.get('result'))[:400]}")
+            print(
+                f"WorkBuddy CLI reported is_error=True (model={model}, credits={reported_credits:.2f}): "
+                f"{str(meta.get('errors') or meta.get('result'))[:400]}"
+            )
         else:
             usage = meta.get("usage") or {}
             print(
@@ -554,14 +659,15 @@ def invoke_codebuddy(
                 f"turns={meta.get('num_turns')}, "
                 f"duration_ms={meta.get('duration_ms')}, "
                 f"input_tokens={usage.get('input_tokens')}, "
-                f"output_tokens={usage.get('output_tokens')}"
+                f"output_tokens={usage.get('output_tokens')}, "
+                f"reported_credits={reported_credits:.2f}"
             )
     else:
         print(f"WorkBuddy CLI exit={proc.returncode} (model={model}), stdout_len={len(proc.stdout or '')}")
         if proc.returncode != 0:
             cli_is_error = True
 
-    return proc.returncode, proc.stdout or "", proc.stderr or "", cli_is_error
+    return proc.returncode, proc.stdout or "", proc.stderr or "", cli_is_error, reported_credits
 
 
 def invoke_with_fallback(
@@ -578,10 +684,11 @@ def invoke_with_fallback(
     max_turns: int,
     timeout_sec: int,
     out_path: Path,
-) -> tuple[str, str]:
-    """Run primary model first; on timeout/CLI error/no-valid-output, fail over to fallback_model."""
+) -> tuple[str, str, float]:
+    """Run stage primary model first; on timeout/CLI error/no-valid-output, fail over to cheap fallback_model."""
     stdout_last = ""
     stderr_last = ""
+    stage_credits = 0.0
     models_to_try = [primary_model]
     if fallback_model and fallback_model != primary_model:
         models_to_try.append(fallback_model)
@@ -590,7 +697,7 @@ def invoke_with_fallback(
         is_primary = idx == 0
         cli_fallback = fallback_model if is_primary and fallback_model != model else None
         try:
-            rc, out, err, cli_err = invoke_codebuddy(
+            rc, out, err, cli_err, creds = invoke_codebuddy(
                 codebuddy_bin=codebuddy_bin,
                 env=env,
                 workdir=workdir,
@@ -602,6 +709,7 @@ def invoke_with_fallback(
                 max_turns=max_turns,
                 timeout_sec=timeout_sec,
             )
+            stage_credits += creds
             stdout_last, stderr_last = out, err
             if not out_path.exists():
                 recovered = extract_json_fallback(out)
@@ -609,12 +717,12 @@ def invoke_with_fallback(
                     out_path.write_text(json.dumps(recovered, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
                     print(f"[{stage_name}] Recovered JSON draft from CLI stdout (model={model}).")
             if not cli_err and rc == 0 and out_path.exists():
-                return out, err
+                return out, err, stage_credits
             if idx + 1 < len(models_to_try):
                 print(
-                    f"[{stage_name}] Primary model '{model}' did not produce clean output "
+                    f"[{stage_name}] Model '{model}' did not produce clean output "
                     f"(rc={rc}, cli_err={cli_err}, file_exists={out_path.exists()}); "
-                    f"failing over to fallback model '{models_to_try[idx + 1]}' (effort={effort}, context_window={context_window})."
+                    f"failing over to '{models_to_try[idx + 1]}'."
                 )
         except PermissionError:
             raise
@@ -624,15 +732,12 @@ def invoke_with_fallback(
                 ok_so_far, msg_so_far = run_validate(out_path)
                 if ok_so_far:
                     print(f"[{stage_name}] Output file already valid on disk after timeout: {msg_so_far}")
-                    return stdout_last, stderr_last
+                    return stdout_last, stderr_last, stage_credits
             if idx + 1 < len(models_to_try):
-                print(
-                    f"[{stage_name}] Failing over after timeout to '{models_to_try[idx + 1]}' "
-                    f"(effort={effort}, context_window={context_window})."
-                )
+                print(f"[{stage_name}] Failing over after timeout to '{models_to_try[idx + 1]}'.")
             else:
                 raise
-    return stdout_last, stderr_last
+    return stdout_last, stderr_last, stage_credits
 
 
 def run_validate(out_file: Path) -> tuple[bool, str]:
@@ -648,14 +753,17 @@ def run_validate(out_file: Path) -> tuple[bool, str]:
 def main() -> int:
     cfg_defaults = load_pipeline_model_defaults()
     default_primary = os.environ.get("CODEBUDDY_MODEL", "").strip() or str(cfg_defaults["primary"])
+    default_audit = os.environ.get("CODEBUDDY_AUDIT_MODEL", "").strip() or str(cfg_defaults["audit_model"])
     default_fallback = os.environ.get("CODEBUDDY_FALLBACK_MODEL", "").strip() or str(cfg_defaults["fallback"])
+    secondary_fallback = str(cfg_defaults.get("secondary_fallback") or "deepseek-v4.1-flash")
     default_effort = os.environ.get("CODEBUDDY_EFFORT", "").strip() or str(cfg_defaults["effort"])
     default_ctx = os.environ.get("CODEBUDDY_CONTEXT_WINDOW", "").strip() or str(cfg_defaults["context_window"])
 
     parser = argparse.ArgumentParser(description="Automated headless WorkBuddy runner for SelfHostCalc.")
     parser.add_argument("--repo", default="Super-cz/selfhost-ai-calc")
-    parser.add_argument("--model", default=default_primary, help=f"Primary WorkBuddy model ID (default: {default_primary})")
-    parser.add_argument("--fallback-model", default=default_fallback, help=f"Fallback WorkBuddy model ID (default: {default_fallback})")
+    parser.add_argument("--model", default=default_primary, help=f"Pass-1 primary model ID (default: {default_primary})")
+    parser.add_argument("--audit-model", default=default_audit, help=f"Pass-2 SRE audit model ID (default: {default_audit})")
+    parser.add_argument("--fallback-model", default=default_fallback, help=f"Fallback model ID (default: {default_fallback})")
     parser.add_argument("--effort", default=default_effort, help=f"Reasoning effort level (default: {default_effort})")
     parser.add_argument("--context-window", default=default_ctx, help=f"Context window budget (default: {default_ctx})")
     parser.add_argument("--task-file", default="/tmp/wb_current_task.json")
@@ -679,17 +787,22 @@ def main() -> int:
         return 1
 
     try:
-        primary_model, fallback_model = evaluate_live_models(
+        primary_model, audit_model, fallback_model = evaluate_live_models(
             wb_env,
             args.model,
+            args.audit_model,
             args.fallback_model,
             cfg_defaults.get("known_model_ids") or [],
+            max_primary_mult=float(cfg_defaults.get("max_primary_credits_multiplier") or 0.40),
+            max_audit_mult=float(cfg_defaults.get("max_audit_credits_multiplier") or 0.15),
             auto_upgrade=bool(cfg_defaults.get("auto_upgrade_families", True)),
         )
     except PermissionError as auth_err:
         print(f"AUTH_EXPIRED_ERROR: {auth_err}", file=sys.stderr)
         send_auth_alert_email(str(auth_err))
         return 1
+
+    audit_fallback = secondary_fallback if audit_model == fallback_model else fallback_model
 
     fetch_env = os.environ.copy()
     fetch_env["GITHUB_PAT"] = pat
@@ -701,8 +814,8 @@ def main() -> int:
 
     print(
         f"Using WorkBuddy auth mode={auth_kind}, env={wb_env['CODEBUDDY_INTERNET_ENVIRONMENT']}, "
-        f"primary={primary_model}, fallback={fallback_model}, effort={args.effort}, "
-        f"context_window={args.context_window}, bin={codebuddy_bin}"
+        f"primary={primary_model}, audit={audit_model}, fallback={fallback_model}, "
+        f"effort={args.effort}, context_window={args.context_window}, bin={codebuddy_bin}"
     )
     fetch_proc = subprocess.run(
         [sys.executable, str(WB_HELPER), "fetch-next", "--repo", args.repo, "--output", str(task_path)],
@@ -733,18 +846,20 @@ def main() -> int:
     helper_tmp = Path("/tmp/wb_cloud_helper.py")
     shutil.copyfile(WB_HELPER, helper_tmp)
 
+    total_credits = 0.0
+
     with tempfile.TemporaryDirectory(prefix="wb_work_") as tmpdir:
         workdir = Path(tmpdir)
         pass1_prompt = f"""You are a senior DevOps & AI Infrastructure SRE building an authoritative, zero-fluff English technical guide for SelfHostCalc.
 
-Task inputs available in /tmp:
+Task inputs already prefetched locally in /tmp (DO NOT make any external web or curl calls):
 1. `{task_path}` — Full target repository metadata, live OpenRouter LLM pricing snapshot, and `required_output_schema`.
 2. `{extra_ctx_path}` — Extra real repository files (Docker Compose variants, Dockerfile, .env templates, README/release tag) fetched directly from GitHub.
 3. `{style_ref_tmp}` — Reference example (`dify.json`) showing the expected depth, precision, structure, and engineering tone.
 4. `{helper_tmp}` — Strict validator script (`python3 {helper_tmp} validate {out_path}`).
 
 CRITICAL REQUIREMENTS:
-- Work efficiently: read the 3 input files in `/tmp`, write `{out_path}` directly, and validate immediately without unnecessary web crawling or redundant tool calls.
+- Work efficiently in minimal turns: read the 3 local input files in `/tmp`, write `{out_path}` directly, and validate immediately. Never run curl, git clone, or external network requests.
 - `slug` MUST be `{target_slug}` verbatim.
 - `category` MUST be one of: Workflow Automation, AI Agents, LLM Inference, AI Gateway, RAG & Vector DB, MCP Servers.
 - `verified_version`: use the real release tag/version from `{extra_ctx_path}` or repo facts (never invent fake versions).
@@ -760,7 +875,7 @@ After writing `{out_path}`, run:
 and fix any reported issues until `VALIDATION_OK` is printed."""
 
         try:
-            invoke_with_fallback(
+            _, _, p1_credits = invoke_with_fallback(
                 stage_name="Pass-1",
                 codebuddy_bin=codebuddy_bin,
                 env=wb_env,
@@ -770,10 +885,11 @@ and fix any reported issues until `VALIDATION_OK` is printed."""
                 fallback_model=fallback_model,
                 effort=args.effort,
                 context_window=args.context_window,
-                max_turns=28,
-                timeout_sec=600,
+                max_turns=22,
+                timeout_sec=480,
                 out_path=out_path,
             )
+            total_credits += p1_credits
         except PermissionError as auth_err:
             print(f"AUTH_EXPIRED_ERROR: {auth_err}", file=sys.stderr)
             send_auth_alert_email(str(auth_err))
@@ -785,37 +901,42 @@ and fix any reported issues until `VALIDATION_OK` is printed."""
 
         pass1_backup: str | None = None
         valid1, val_msg1 = run_validate(out_path)
-        print(f"Post-Pass-1 check: {val_msg1}")
+        print(f"Post-Pass-1 check: {val_msg1} (credits_so_far={total_credits:.2f})")
         if valid1:
             pass1_backup = out_path.read_text(encoding="utf-8")
 
-        # Pass 2: Independent SRE Technical Audit & Hardening Pass
-        pass2_prompt = f"""Perform a focused SRE Technical Audit & Quality Hardening pass on `{out_path}` against upstream evidence in `{task_path}` and `{extra_ctx_path}`.
+        # Pass 2: Cost-efficient SRE Audit on Flash model (x0.10 credits), skipped if Pass-1 hit credit breaker & is already valid
+        if out_path.exists() and valid1 and total_credits >= 55.0:
+            print(
+                f"CREDIT_CIRCUIT_BREAKER: Pass 1 already spent {total_credits:.2f} credits and output is VALIDATION_OK; "
+                "skipping Pass 2 to protect daily <150 credit budget."
+            )
+        elif out_path.exists():
+            pass2_prompt = f"""Perform a fast, focused SRE Technical Audit on `{out_path}` against `{task_path}` and `{extra_ctx_path}` (do NOT access the internet).
 
-Verify and refine `{out_path}` in-place:
+Verify and refine `{out_path}` in-place in <= 8 turns:
 1. Cross-check `docker_compose_template.compose_yaml`, `default_port`, `env_vars`, and `reverse_proxy_caddyfile` for exact port consistency and factual fidelity to the real repository (no hallucinated Docker images, ports, or env variable names).
 2. Confirm `hardware_profile.memory_breakdown_gb` sums accurately to `base_ram_gb`, and `base_vcpu` / `base_disk_gb` align with production reality.
-3. Sharpen `verdict_150w`, expand `architecture_notes` with concrete failure modes, and verify all 4+ `troubleshooting` items have realistic error signatures and executable fix commands. Ensure total substantive English words >= 850 and zero placeholder text.
+3. Ensure all 4+ `troubleshooting` items have realistic error signatures and executable fix commands, total substantive English words >= 850, and zero placeholder text.
 4. Run `python3 {helper_tmp} validate {out_path}` and ensure output is `VALIDATION_OK`."""
-
-        if out_path.exists():
             try:
-                invoke_with_fallback(
+                _, _, p2_credits = invoke_with_fallback(
                     stage_name="Pass-2",
                     codebuddy_bin=codebuddy_bin,
                     env=wb_env,
                     workdir=workdir,
                     prompt=pass2_prompt,
-                    primary_model=primary_model,
-                    fallback_model=fallback_model,
+                    primary_model=audit_model,
+                    fallback_model=audit_fallback,
                     effort=args.effort,
                     context_window=args.context_window,
-                    max_turns=16,
-                    timeout_sec=360,
+                    max_turns=12,
+                    timeout_sec=240,
                     out_path=out_path,
                 )
+                total_credits += p2_credits
                 valid2, val_msg2 = run_validate(out_path)
-                print(f"Post-Pass-2 check: {val_msg2}")
+                print(f"Post-Pass-2 check: {val_msg2} (credits_so_far={total_credits:.2f})")
                 if not valid2 and pass1_backup is not None:
                     out_path.write_text(pass1_backup, encoding="utf-8")
                     print("Restored valid Pass 1 backup after Pass 2 validation regression.")
@@ -831,7 +952,7 @@ Verify and refine `{out_path}` in-place:
                         out_path.write_text(pass1_backup, encoding="utf-8")
                         print("Restored valid Pass 1 backup after Pass 2 exception.")
 
-        # Final validation + up to 1 repair pass
+        # Final validation + up to 1 low-cost repair pass
         valid, val_msg = run_validate(out_path)
         if not valid:
             repair_prompt = f"""The generated guide file `{out_path}` failed strict schema/content validation with:
@@ -840,20 +961,21 @@ Verify and refine `{out_path}` in-place:
 Read `{task_path}`, `{extra_ctx_path}`, and `{style_ref_tmp}`. Fix `{out_path}` so every single error is resolved, then verify by running:
 `python3 {helper_tmp} validate {out_path}`"""
             try:
-                invoke_with_fallback(
+                _, _, rep_credits = invoke_with_fallback(
                     stage_name="Repair",
                     codebuddy_bin=codebuddy_bin,
                     env=wb_env,
                     workdir=workdir,
                     prompt=repair_prompt,
-                    primary_model=primary_model,
-                    fallback_model=fallback_model,
+                    primary_model=audit_model,
+                    fallback_model=audit_fallback,
                     effort=args.effort,
                     context_window=args.context_window,
-                    max_turns=12,
-                    timeout_sec=300,
+                    max_turns=10,
+                    timeout_sec=240,
                     out_path=out_path,
                 )
+                total_credits += rep_credits
             except PermissionError as auth_err:
                 print(f"AUTH_EXPIRED_ERROR: {auth_err}", file=sys.stderr)
                 send_auth_alert_email(str(auth_err))
@@ -868,8 +990,10 @@ Read `{task_path}`, `{extra_ctx_path}`, and `{style_ref_tmp}`. Fix `{out_path}` 
             print(f"ERROR: Final validation failed:\n{val_msg}", file=sys.stderr)
             return 1
 
+    print(f"GUIDE_CREDIT_SUMMARY: slug={target_slug}, total_reported_credits={total_credits:.2f}")
+
     if args.dry_run:
-        print(f"DRY_RUN_OK: Validated {out_path} (slug={target_slug}); skipping GitHub publish.")
+        print(f"DRY_RUN_OK: Validated {out_path} (slug={target_slug}, credits={total_credits:.2f}); skipping GitHub publish.")
         return 0
 
     pub_proc = subprocess.run(

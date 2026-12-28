@@ -2,7 +2,7 @@ name: WorkBuddy Automated Guide Generator
 
 on:
   schedule:
-    - cron: '0 2,8,14 * * *'
+    - cron: '23 7,13,19 * * *'
   workflow_dispatch:
     inputs:
       tasks_to_run:
@@ -15,19 +15,24 @@ on:
           - '2'
           - '3'
       model:
-        description: 'Primary WorkBuddy model ID (default: kimi-k3.1-pro)'
+        description: 'Pass-1 Primary WorkBuddy model ID (default: minimax-m4, x0.35 credits)'
         required: false
-        default: 'kimi-k3.1-pro'
+        default: 'minimax-m4'
+        type: string
+      audit_model:
+        description: 'Pass-2 SRE Audit WorkBuddy model ID (default: kimi-k3.2-flash, x0.10 credits)'
+        required: false
+        default: 'kimi-k3.2-flash'
         type: string
       fallback_model:
-        description: 'Fallback WorkBuddy model ID (default: glm-5.4)'
+        description: 'Fallback WorkBuddy model ID (default: kimi-k3.2-flash, x0.10 credits)'
         required: false
-        default: 'glm-5.4'
+        default: 'kimi-k3.2-flash'
         type: string
       effort:
-        description: 'Reasoning effort level (default: max)'
+        description: 'Reasoning effort level (default: high)'
         required: false
-        default: 'max'
+        default: 'high'
         type: string
       context_window:
         description: 'Context window budget (default: 1m)'
@@ -45,7 +50,7 @@ concurrency:
 jobs:
   generate:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -71,9 +76,10 @@ jobs:
           CODEBUDDY_AUTH_TOKEN: ${{ secrets.CODEBUDDY_AUTH_TOKEN }}
           CODEBUDDY_API_KEY: ${{ secrets.CODEBUDDY_API_KEY }}
           CODEBUDDY_INTERNET_ENVIRONMENT: internal
-          CODEBUDDY_MODEL: ${{ inputs.model || 'kimi-k3.1-pro' }}
-          CODEBUDDY_FALLBACK_MODEL: ${{ inputs.fallback_model || 'glm-5.4' }}
-          CODEBUDDY_EFFORT: ${{ inputs.effort || 'max' }}
+          CODEBUDDY_MODEL: ${{ inputs.model || 'minimax-m4' }}
+          CODEBUDDY_AUDIT_MODEL: ${{ inputs.audit_model || 'kimi-k3.2-flash' }}
+          CODEBUDDY_FALLBACK_MODEL: ${{ inputs.fallback_model || 'kimi-k3.2-flash' }}
+          CODEBUDDY_EFFORT: ${{ inputs.effort || 'high' }}
           CODEBUDDY_CONTEXT_WINDOW: ${{ inputs.context_window || '1m' }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}

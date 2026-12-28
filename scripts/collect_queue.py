@@ -446,7 +446,7 @@ def build_today_queue(skip_github: bool = False) -> dict[str, Any]:
         "mode": mode,
         "days_since_launch": days_since,
         "daily_quota": quota,
-        "target_credits_estimate": "~260-320 credits/day" if mode == "sprint" else "~170-190 credits/day",
+        "target_credits_estimate": "~110-140 credits/day" if mode == "sprint" else "~70-115 credits/day",
         "task_count": len(tasks),
         "tasks": tasks,
     }
