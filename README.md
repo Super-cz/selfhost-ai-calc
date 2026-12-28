@@ -7,7 +7,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 
 ---
 
-## Verified Self-Hosting Sizing Matrix (28 Tools)
+## Verified Self-Hosting Sizing Matrix (29 Tools)
 
 | Tool Calculator | Category | Min RAM | Base CPU | GPU Needed | Cheapest Matched Host | Interactive Tool |
 | :--- | :--- | ---: | ---: | :--- | :--- | :--- |
@@ -37,6 +37,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 | [`aide`](https://super-cz.github.io/selfhost-ai-calc/tools/aide/) | AI Agents | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/aide/) |
 | [`molio`](https://super-cz.github.io/selfhost-ai-calc/tools/molio/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/molio/) |
 | [`flowplan`](https://super-cz.github.io/selfhost-ai-calc/tools/flowplan/) | Workflow Automation | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/flowplan/) |
+| [`rokbot`](https://super-cz.github.io/selfhost-ai-calc/tools/rokbot/) | AI Agents | 4.0 GB | 4 vCPU | Optional | $8.49/mo (Hetzner CX32) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/rokbot/) |
 | [`gaia`](https://super-cz.github.io/selfhost-ai-calc/tools/gaia/) | Workflow Automation | 8.0 GB | 4 vCPU | Optional | $8.49/mo (Hetzner CX32) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/gaia/) |
 | [`loom`](https://super-cz.github.io/selfhost-ai-calc/tools/loom/) | MCP Servers | 8.0 GB | 4 vCPU | Optional | $8.49/mo (Hetzner CX32) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/loom/) |
 
