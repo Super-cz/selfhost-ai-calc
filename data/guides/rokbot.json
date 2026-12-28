@@ -1,0 +1,146 @@
+{
+  "slug": "rokbot",
+  "title": "RokBot Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "hongfaqiu/rokbot",
+  "repo_url": "https://github.com/hongfaqiu/rokbot",
+  "category": "AI Agents",
+  "updated_at": "2026-12-28",
+  "verified_version": "v0.3.0",
+  "stars_snapshot": 373,
+  "license": "AGPL-3.0-or-later (with No-Claude exclusion rider)",
+  "summary": "RokBot is a self-hosted multi-bot AI workspace built as a pnpm/TypeScript monorepo (Node >= 24.22.1, pnpm 12.16.1) that pairs a host runtime with an optional sandboxed Linux computer, per-bot Markdown memory, OAuth/API-key model routes with up to 12 fallbacks, routines, and a plugin workbench. Upstream ships no prebuilt container images, so a real deployment means building the box/ compose bundle from source and budgeting RAM for both the Node host and the sandbox container.",
+  "verdict_150w": "RokBot is not a chat wrapper you can park on a 1 GB VPS. The workspace is a pnpm monorepo pinned to Node >= 24.22.1 and pnpm 12.16.1, and its self-hosted path builds a host runtime plus an optional sandboxed Linux computer from the box/ directory. That sandbox, not the chat UI, sets the hardware floor. Treat 4 GB RAM and 4 vCPU as the minimum for chat-only operation with the sandbox disabled, and 8 GB as the realistic target once you enable sandboxed cloud PCs, CUA screen takeover, or realtime voice. Skip self-hosting if you want a simple single-user chat UI: the installer matrix, six native clients, and plugin workbench are overhead you will not amortize. Self-host it if you need per-bot personas, persistent Markdown memory, hot-reloaded OAuth model routes with twelve fallbacks, and conversation data on your own server. The main operational trade-off is rebuilds: upstream publishes no container images, so every upgrade is a source rebuild.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 0.6,
+    "base_vcpu": 4,
+    "base_disk_gb": 40,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 1.8,
+      "database_cache": 0.6,
+      "vector_index": 0.0,
+      "os_headroom": 1.6
+    },
+    "saas_cloud_equivalent_usd_mo": 45.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "# Reference compose template for RokBot (v0.3.0).\n# Upstream ships no root Dockerfile and publishes no images; its documented flow is\n# `cd box && docker compose up -d --build` (Host + Linux sandbox) using box/'s own compose file.\n# Place this file at the repo root ONLY as an operator wrapper after verifying the Dockerfile\n# names inside box/ (`ls box/`), because the fetched snapshot does not include box/Dockerfile.\n# Port 8080 below is the operator-chosen loopback port used consistently here and in Caddy.\nservices:\n  host:\n    build:\n      context: ./box\n      dockerfile: Dockerfile\n    container_name: rokbot-host\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:8080:8080\"\n    environment:\n      NODE_ENV: production\n      PORT: \"8080\"\n      NODE_OPTIONS: --max-old-space-size=3072\n    volumes:\n      - rokbot_state:/data\n    mem_limit: 3g\n\n  # Optional Linux sandbox for CUA / Point & Ask. Disabled by default so a 4 GB host\n  # runs chat-only cleanly; enable on 8 GB+ hosts with `--profile sandbox`.\n  sandbox:\n    profiles: [\"sandbox\"]\n    build:\n      context: ./box\n      dockerfile: Dockerfile\n    container_name: rokbot-sandbox\n    restart: unless-stopped\n    environment:\n      NODE_ENV: production\n    shm_size: 1g\n    mem_limit: 2g\n\nvolumes:\n  rokbot_state:\n    name: rokbot_state\n  rokbot_sandbox:\n    name: rokbot_sandbox",
+    "default_port": 8080,
+    "container_service_name": "host",
+    "env_vars": [
+      {
+        "name": "PORT",
+        "default": "8080",
+        "description": "HTTP/WebSocket listen port passed to the Node host process. The fetched snapshot exposes no upstream env hints or pinned port, so 8080 is the operator-chosen port used identically in compose, Caddy, and health checks; confirm the host process honours PORT inside box/ before deploying.",
+        "required": false
+      },
+      {
+        "name": "NODE_ENV",
+        "default": "production",
+        "description": "Standard Node.js runtime mode. Setting production avoids development-only middleware overhead and verbose stack handling in the host runtime.",
+        "required": true
+      },
+      {
+        "name": "NODE_OPTIONS",
+        "default": "--max-old-space-size=3072",
+        "description": "Standard V8 heap ceiling passed to Node.js. Caps the host heap at 3 GB so it cannot consume the entire 4 GB host; leave headroom for the OS and page cache.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "rokbot.example.com {\n  encode zstd gzip\n  # Streaming completions and realtime voice/screen channels need unbuffered responses\n  # and long-lived connection upgrades; Caddy handles WebSocket upgrades automatically.\n  reverse_proxy 127.0.0.1:8080 {\n    flush_interval -1\n    header_up X-Forwarded-Proto {scheme}\n  }\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Install the pinned Node/pnpm toolchain and clone the release tag",
+      "description": "The workspace root package.json declares engines node >= 24.22.1 and pnpm >= 12.16.1 with packageManager pnpm@12.16.1. Anything older fails the engine check during install, so pin the toolchain before touching the repo.",
+      "commands": "sudo apt-get update && sudo apt-get install -y git curl ca-certificates\nnode --version   # must be >= 24.22.1\ncorepack enable && corepack prepare pnpm@12.16.1 --activate\ngit clone https://github.com/hongfaqiu/rokbot.git ~/rokbot\ncd ~/rokbot && git checkout v0.3.0 && git log -1 --oneline"
+    },
+    {
+      "step_title": "2. Inspect upstream box/ compose and reconcile Dockerfile names",
+      "description": "There is no root Dockerfile and no published image, and the root .dockerignore excludes android, ios, desktop, site, docs, cloudflare, scripts, spec, and box. Upstream's supported entrypoint lives in box/, so read its compose file and Dockerfiles before using the reference template on the previous page.",
+      "commands": "cd ~/rokbot/box && ls -la\ncat docker-compose.yml 2>/dev/null || cat compose.yaml\ndocker compose config | head -n 60"
+    },
+    {
+      "step_title": "3. Build and start the stack on loopback port 8080",
+      "description": "Option A (recommended upstream path): build directly from box/ and note the host port it publishes. Option B: save the reference compose_yaml as ~/rokbot/compose.yaml after confirming box/Dockerfile exists, then start chat-only on 4 GB RAM (omit --profile sandbox), or include --profile sandbox on 8 GB+ hosts.",
+      "commands": "cd ~/rokbot\n# Using the reference compose.yaml saved at the repo root:\ndocker compose config --quiet && docker compose up -d --build\ndocker compose ps\ndocker stats --no-stream"
+    },
+    {
+      "step_title": "4. Verify the listener, then front it with Caddy",
+      "description": "Confirm the host runtime answers on 127.0.0.1:8080 and that nothing is exposed publicly on 0.0.0.0 before reloading Caddy. If you used upstream box/ compose directly and it publishes a different port, update default_port mappings and the Caddyfile upstream together.",
+      "commands": "curl -sS -o /dev/null -w 'http=%{http_code}\\n' http://127.0.0.1:8080/\nss -ltnp | grep 8080\nsudo cp Caddyfile /etc/caddy/Caddyfile && sudo systemctl reload caddy"
+    },
+    {
+      "step_title": "5. Snapshot bot memory and workspace state before upgrades",
+      "description": "Per-bot Markdown memory, personas, and routines are the only irreplaceable state. The reference compose pins the volume name to rokbot_state explicitly, so this archive command mounts the real data volume rather than an empty auto-created one.",
+      "commands": "docker compose stop host\ndocker run --rm -v rokbot_state:/data:ro -v \"$PWD\":/backup alpine \\\n  tar czf /backup/rokbot-state-$(date +%F).tgz -C /data .\ndocker compose start host\nls -lh /backup/rokbot-state-*.tgz"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "ERR_PNPM_UNSUPPORTED_ENGINE  Unsupported environment (bad pnpm and/or Node.js version)",
+      "cause": "The workspace root requires node >= 24.22.1 and pnpm >= 12.16.1 (packageManager pnpm@12.16.1). A distro Node 18/20 runtime or a globally installed pnpm 9/10 aborts install before any package resolves.",
+      "fix_commands": "corepack disable pnpm 2>/dev/null; corepack enable\ncorepack prepare pnpm@12.16.1 --activate\nnode --version && pnpm --version\n# Inside a Dockerfile use node:24-bookworm-slim and set:\n# ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0"
+    },
+    {
+      "error_signature": "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory",
+      "cause": "The recursive workspace build (pnpm -r build) plus TypeScript typechecking exceeds the default V8 heap on small hosts, or a long streaming/voice session retains buffers until the heap ceiling is hit.",
+      "fix_commands": "export NODE_OPTIONS=--max-old-space-size=4096\npnpm -r --workspace-concurrency=1 build\nfree -m && docker stats --no-stream"
+    },
+    {
+      "error_signature": "container rokbot-sandbox exited (137) - OOMKilled=true",
+      "cause": "Sandboxed cloud PC sessions, CUA screen takeover, and realtime voice run a desktop/browser stack; two concurrent sessions on an 8 GB host exceed the sandbox mem_limit (2g) or starve /dev/shm, and the kernel OOM killer terminates the container.",
+      "fix_commands": "docker inspect rokbot-sandbox --format '{{.State.OOMKilled}} {{.State.ExitCode}}'\ndmesg -T | grep -i -E 'oom|killed process' | tail -n 10\n# Chat-only recovery (drops the sandbox profile entirely):\ncd ~/rokbot && docker compose up -d --build\n# Or on an 8 GB+ host raise sandbox mem_limit to 4g and shm_size to 2g, then:\ndocker compose --profile sandbox up -d sandbox"
+    },
+    {
+      "error_signature": "dial tcp 127.0.0.1:8080: connect: connection refused (Caddy HTTP 502 Bad Gateway)",
+      "cause": "Caddy is proxying to 127.0.0.1:8080 but the host container is still building, crashed, or published on a different port (for example when upstream box/ compose uses its own port mapping instead of the reference template).",
+      "fix_commands": "cd ~/rokbot && docker compose ps\ndocker compose logs --tail=60 host\nss -ltnp | grep -E '8080|LISTEN'\n# After confirming the published host port, align ports and reload Caddy:\ndocker compose up -d host && sudo systemctl reload caddy"
+    },
+    {
+      "error_signature": "provider request failed: HTTP 401 Unauthorized (all fallback model routes exhausted)",
+      "cause": "The API key or OAuth token configured in RokBot's model route is missing, expired, or revoked, so the router walks its fallback chain (up to 12 routes) and every candidate returns 401 or 429. Credentials live in the workspace route configuration, not in the three Node env vars in compose.",
+      "fix_commands": "docker logs --tail=120 rokbot-host 2>&1 | grep -i -E '401|429|fallback|route|oauth'\n# Restart the host to re-read persisted route config from the mounted state volume:\ndocker restart rokbot-host\n# Then re-authenticate or update the API key for the affected route in the workspace UI."
+    },
+    {
+      "error_signature": "EACCES: permission denied, open '/data/bots/nova/memory.md'",
+      "cause": "The named volume was initialised by a root-owned process while the host runtime now runs as a non-root uid (commonly 1000), so per-bot Markdown memory and routine files under /data cannot be written.",
+      "fix_commands": "docker exec rokbot-host id\nUID_GID=$(docker exec rokbot-host sh -c 'id -u'):$(docker exec rokbot-host sh -c 'id -g')\ndocker run --rm -v rokbot_state:/data alpine chown -R \"$UID_GID\" /data\ndocker restart rokbot-host"
+    }
+  ],
+  "architecture_notes": "RokBot's footprint is dominated by two cooperating tiers rather than by an external database cluster. The host runtime is a Node.js (>= 24.22.1) server built out of a pnpm workspace; with a handful of bots it typically holds a few hundred MB to ~1.2 GB RSS depending on active streaming sessions, plugin execution, and Markdown memory rewrites. We budget 1.8 GB of app_core inside the 4 GB base_ram_gb to cover concurrent chat streams and routine runs, plus 0.6 GB in database_cache for local file-backed state and OS page cache, 0.0 GB for vector_index because the fetched snapshot declares no vector database or embedding service, and 1.6 GB of os_headroom so the kernel never reclaims memory under a build or network burst. The second tier is the optional sandboxed Linux computer used by CUA, Point & Ask, and live screen takeover: a desktop/browser session with its own filesystem, /dev/shm, and screen-capture pipeline that needs 1-2 GB RAM and real CPU. That is why 4 GB is the chat-only floor with the sandbox profile disabled and 8 GB is the honest target once you enable `--profile sandbox`.\n\nThe real runtime bottlenecks are CPU and heap concurrency, not disk throughput. The first `docker compose up -d --build` compiles the pnpm workspace and is the single largest memory and CPU spike; on 2 vCPU it takes much longer and can OOM a 2 GB host mid-build, which is why base_vcpu is 4 and base_disk_gb is 40 (workspace checkout, pnpm store, build caches, and sandbox layers add up quickly). Steady-state spikes come from concurrency: each active voice or screen-vision call holds open WebSockets, an encoder, and potentially a sandbox session, while scheduled routines can fire several jobs at once. Queue behaviour is implicit because routines and plugin jobs run inside the host process, so a burst of scheduled tasks competes with interactive chat for the same event loop and V8 heap. Practical OOM pitfalls to avoid: building inside an over-tight mem_limit container, leaving the sandbox on Docker's default 64 MB /dev/shm (browser stacks crash immediately), running two screen sessions on a swap-less 4 GB host, and omitting NODE_OPTIONS so V8 grows past what the kernel will tolerate. Keep NODE_OPTIONS=--max-old-space-size=3072 on 4 GB chat-only nodes, monitor with `docker stats` and `dmesg`, and back up the named rokbot_state volume before every tag upgrade.",
+  "faqs": [
+    {
+      "question": "Does RokBot need a GPU, or can it run entirely on cloud LLM APIs?",
+      "answer": "No GPU is required. Each bot is wired to a model route that accepts API keys or hot-reloaded OAuth credentials with up to twelve fallbacks, so a CPU-only VPS plus an OpenRouter key is the normal deployment. In the current pricing snapshot, open-weight routes such as meta-llama/llama-3.1-8b-instruct ($0.02 in / $0.04 out per 1M tokens) and mistralai/mistral-nemo ($0.029 / $0.03) make heavy multi-bot usage cheap; a local GPU only pays off if you must keep prompts on-premises, and then budget 6 GB VRAM for a 7B Q4 model."
+    },
+    {
+      "question": "Why is there no image tag to pull, and how do upgrades actually work?",
+      "answer": "The repository ships no published container images and no root-level Dockerfile; the documented path is `cd box && docker compose up -d --build`, which builds from source inside the box/ directory. The root .dockerignore deliberately excludes android, ios, desktop, site, docs, cloudflare, scripts, spec, and box, keeping mobile and desktop client trees out of the server build context. Upgrading therefore means checking out the new tag, rebuilding, and re-verifying the sandbox image — treat it like a source deployment, not a `docker pull`."
+    },
+    {
+      "question": "Can I run RokBot on a 4 GB VPS if I skip the sandboxed computer?",
+      "answer": "Yes, with the sandbox omitted by leaving off the `sandbox` compose profile (or by using upstream box/ compose without starting its sandbox service), a 4 GB / 4 vCPU node comfortably serves chat, personas, Markdown memory, routines, and plugin work for a small team. You lose sandboxed cloud PCs, CUA screen takeover, and the screen-vision call flows, which are the features that justify the extra 4 GB. Keep NODE_OPTIONS capped around 3 GB so the host cannot starve the kernel, and add 2 GB of swap as a safety margin."
+    },
+    {
+      "question": "What is the cheapest way to try RokBot before committing a server?",
+      "answer": "Two zero-install paths exist upstream: the hosted interactive demo at rokbot.cosfoc.com, and `npx rokbot`, a zero-dependency full-screen TUI that walks through setup, model routes, bots, box modes, and Tailcat remote access. Neither exercises the sandboxed computer under real load, so use them to validate the workflow and model routing, then size hardware from the sandbox requirement rather than from the demo's apparent lightness."
+    },
+    {
+      "question": "How do I back up bots and restore them after a rebuild?",
+      "answer": "All durable state is the workspace volume: per-bot persona and Markdown memory files, routines, plugin configuration, and the model route definitions. Stop the host container, tar the named volume with a throwaway alpine container, and store the .env with your route keys separately. To restore, recreate the volume, untar into it, fix ownership to the runtime uid if you run non-root, and start the host — no database dump or index rebuild is involved because there is no external datastore in the default stack."
+    },
+    {
+      "question": "Is self-hosting actually cheaper than a managed multi-bot AI workspace?",
+      "answer": "For a small team, yes. The hardware profile here is a 4-8 GB VPS plus token spend, while the SaaS-equivalent for a managed multi-bot workspace with a hosted sandbox PC and a few seats sits near $45/month and scales per seat. Token cost is usually the smaller line item: at the snapshot's blended rates (roughly $0.025-$0.05 per 1M tokens for open-weight routes), even 100M tokens per month is a few dollars. The hidden cost is operational — you own rebuild-on-upgrade, sandbox patching, and TLS/proxy maintenance."
+    }
+  ]
+}
