@@ -56,7 +56,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 - [n8n vs tooljet](https://super-cz.github.io/selfhost-ai-calc/comparisons/n8n-vs-tooljet/) — RAM, GPU & TCO Matrix
 - [ollama vs vllm](https://super-cz.github.io/selfhost-ai-calc/comparisons/ollama-vs-vllm/) — RAM, GPU & TCO Matrix
 
-## Latest Daily LLM API Benchmark Snapshot (`2026-12-27`)
+## Latest Daily LLM API Benchmark Snapshot (`2026-12-28`)
 
 | Model ID | Input / 1M Tokens | Output / 1M Tokens | Context Window |
 | :--- | ---: | ---: | ---: |
@@ -65,7 +65,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 | `mistralai/mistral-nemo:tee` | $0.030 | $0.030 | 131,072 |
 | `deepseek/deepseek-v4.1-flash-1214` | $0.020 | $0.100 | 1,048,576 |
 | `openai/gpt-oss-20b:batch` | $0.024 | $0.112 | 131,072 |
-| `deepseek/deepseek-v4.1-flash-1214:batch` | $0.022 | $0.128 | 1,048,576 |
+| `deepseek/deepseek-v4.1-flash-1214:batch` | $0.023 | $0.135 | 1,048,576 |
 
 ---
 
