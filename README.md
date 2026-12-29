@@ -7,7 +7,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 
 ---
 
-## Verified Self-Hosting Sizing Matrix (29 Tools)
+## Verified Self-Hosting Sizing Matrix (30 Tools)
 
 | Tool Calculator | Category | Min RAM | Base CPU | GPU Needed | Cheapest Matched Host | Interactive Tool |
 | :--- | :--- | ---: | ---: | :--- | :--- | :--- |
@@ -16,6 +16,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 | [`dify`](https://super-cz.github.io/selfhost-ai-calc/tools/dify/) | AI Agents | 8.0 GB | 4 vCPU | Optional | $8.49/mo (Hetzner CX32) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/dify/) |
 | [`open-webui`](https://super-cz.github.io/selfhost-ai-calc/tools/open-webui/) | AI Agents | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/open-webui/) |
 | [`vllm`](https://super-cz.github.io/selfhost-ai-calc/tools/vllm/) | LLM Inference | 32.0 GB | 8 vCPU | Yes (8GB+) | $158.00/mo (Vast.ai RTX 3090 (24GB)) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/vllm/) |
+| [`worldmonitor`](https://super-cz.github.io/selfhost-ai-calc/tools/worldmonitor/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/worldmonitor/) |
 | [`crawl4ai`](https://super-cz.github.io/selfhost-ai-calc/tools/crawl4ai/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/crawl4ai/) |
 | [`litellm`](https://super-cz.github.io/selfhost-ai-calc/tools/litellm/) | AI Gateway | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/litellm/) |
 | [`nanobot`](https://super-cz.github.io/selfhost-ai-calc/tools/nanobot/) | AI Agents | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/nanobot/) |
