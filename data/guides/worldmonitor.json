@@ -1,0 +1,176 @@
+{
+  "slug": "worldmonitor",
+  "title": "World Monitor Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "koala73/worldmonitor",
+  "repo_url": "https://github.com/koala73/worldmonitor",
+  "category": "MCP Servers",
+  "updated_at": "2026-12-29",
+  "verified_version": "v2.11.12",
+  "stars_snapshot": 96311,
+  "license": "AGPL-3.0",
+  "summary": "World Monitor is an AGPL-3.0 real-time global intelligence dashboard that ships a REST API and an MCP server alongside its live map, backed by a Node 24 API sidecar, an AIS/OSINT ingestion relay, and Redis as the sole state store. The self-hosted Docker stack runs four containers with no Postgres, no vector database, and no GPU requirement; AI summarization plugs into any OpenAI-compatible endpoint or a local Ollama instance.",
+  "verdict_150w": "World Monitor self-hosts as a four-container stack: the nginx-plus-Node app image, an AIS/OSINT relay, an Upstash-compatible Redis REST proxy, and Redis itself. There is no Postgres and no vector database; Redis is the entire state layer. The honest RAM floor is 4 GB. On 2 GB VPS instances the relay is OOM-killed (exit 137) during digest-warm and news-corroboration bursts, because it loads gazetteers and rolling dedup corpora into the V8 heap before serving a single WebSocket frame. Budget 2 vCPU and 20 GB of disk. Self-host when you want the full dashboard, REST API, and MCP server on your own provider keys at zero per-seat cost, or when data residency rules out the hosted cloud. Choose World Monitor Pro ($39.99/month) if you need the hosted WM Analyst, scheduled digests, and higher MCP limits without operating anything. The number-one operational pitfall is treating Redis as a disposable cache: it holds digest accumulators, alert dedup state, and rate-limit budgets, so run it with appendonly persistence and back up the volume.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 0.25,
+    "base_vcpu": 2,
+    "base_disk_gb": 20,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 1.8,
+      "database_cache": 0.8,
+      "vector_index": 0.0,
+      "os_headroom": 1.4
+    },
+    "saas_cloud_equivalent_usd_mo": 39.99
+  },
+  "docker_compose_template": {
+    "compose_yaml": "# World Monitor - hardened self-host stack: app + AIS relay + Redis REST proxy + Redis.\n# Verified release v2.11.12; GHCR image tags carry no leading \"v\" (WM_IMAGE_TAG=2.11.12).\n# Only the app publishes a host port, bound to 127.0.0.1; terminate TLS with Caddy in front.\n# The relay is built from the upstream Dockerfile.relay at the cloned tag; the heavy app\n# image is pulled prebuilt. Run this file from the repository root (build context = .).\nservices:\n  worldmonitor:\n    image: ghcr.io/koala73/worldmonitor-selfhosted:${WM_IMAGE_TAG:-2.11.12}\n    container_name: worldmonitor\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:${WM_PORT:-3000}:8080\"\n    environment:\n      UPSTASH_REDIS_REST_URL: \"http://redis-rest:80\"\n      UPSTASH_REDIS_REST_TOKEN: \"${REDIS_TOKEN:?generate with openssl rand -hex 32}\"\n      WM_SESSION_SECRET: \"${WM_SESSION_SECRET:?generate with openssl rand -hex 32}\"\n      RELAY_SHARED_SECRET: \"${RELAY_SHARED_SECRET:?generate with openssl rand -hex 32}\"\n      LOCAL_API_PORT: \"46123\"\n      LOCAL_API_MODE: \"docker\"\n      LOCAL_API_CLOUD_FALLBACK: \"false\"\n      WS_RELAY_URL: \"http://ais-relay:3004\"\n      WORLDMONITOR_VALID_KEYS: \"${WORLDMONITOR_VALID_KEYS:-}\"\n      WORLDMONITOR_RELAY_KEY: \"${WORLDMONITOR_RELAY_KEY:-}\"\n      # Keep the desktop-key cloud relay off unless a user explicitly enters a paid key.\n      WORLDMONITOR_SELFHOST_RELAY: \"${WORLDMONITOR_SELFHOST_RELAY:-off}\"\n      # 1 when an outer TLS proxy fronts the install: marks the desktop-key cookie Secure.\n      WORLDMONITOR_PUBLIC_HTTPS: \"${WORLDMONITOR_PUBLIC_HTTPS:-1}\"\n      # Lets in-container nginx recover real client IPs from X-Forwarded-For (Docker bridge).\n      WM_TRUSTED_PROXY_CIDRS: \"${WM_TRUSTED_PROXY_CIDRS:-172.16.0.0/12}\"\n      INCIDENTS_CURSOR_SECRET: \"${INCIDENTS_CURSOR_SECRET:-}\"\n      LLM_API_URL: \"${LLM_API_URL:-}\"\n      LLM_API_KEY: \"${LLM_API_KEY:-}\"\n      LLM_MODEL: \"${LLM_MODEL:-}\"\n      OPENROUTER_API_KEY: \"${OPENROUTER_API_KEY:-}\"\n      AISSTREAM_API_KEY: \"${AISSTREAM_API_KEY:-}\"\n      FINNHUB_API_KEY: \"${FINNHUB_API_KEY:-}\"\n      FRED_API_KEY: \"${FRED_API_KEY:-}\"\n      EIA_API_KEY: \"${EIA_API_KEY:-}\"\n    depends_on:\n      redis-rest:\n        condition: service_started\n      ais-relay:\n        condition: service_started\n    security_opt:\n      - no-new-privileges:true\n    mem_limit: 1200m\n    healthcheck:\n      test: [\"CMD\", \"wget\", \"-q\", \"--spider\", \"http://127.0.0.1:8080/\"]\n      interval: 30s\n      timeout: 5s\n      retries: 5\n      start_period: 40s\n    logging:\n      driver: json-file\n      options:\n        max-size: \"10m\"\n        max-file: \"3\"\n\n  ais-relay:\n    build:\n      context: .\n      dockerfile: Dockerfile.relay\n    container_name: worldmonitor-ais-relay\n    restart: unless-stopped\n    environment:\n      UPSTASH_REDIS_REST_URL: \"http://redis-rest:80\"\n      UPSTASH_REDIS_REST_TOKEN: \"${REDIS_TOKEN}\"\n      RELAY_SHARED_SECRET: \"${RELAY_SHARED_SECRET}\"\n      AISSTREAM_API_KEY: \"${AISSTREAM_API_KEY:-}\"\n      # Cap the V8 old-space so a digest burst fails inside the container, not host-wide.\n      NODE_OPTIONS: \"--max-old-space-size=1024 --dns-result-order=ipv4first\"\n    expose:\n      - \"3004\"\n    security_opt:\n      - no-new-privileges:true\n    mem_limit: 1200m\n    healthcheck:\n      test: [\"CMD\", \"node\", \"-e\", \"require('net').connect(3004,'127.0.0.1').on('connect',()=>process.exit(0)).on('error',()=>process.exit(1))\"]\n      interval: 30s\n      timeout: 5s\n      retries: 5\n      start_period: 60s\n    logging:\n      driver: json-file\n      options:\n        max-size: \"10m\"\n        max-file: \"3\"\n\n  redis:\n    image: redis:7-alpine\n    container_name: worldmonitor-redis\n    restart: unless-stopped\n    command: [\"redis-server\", \"--requirepass\", \"${REDIS_PASSWORD:?generate with openssl rand -hex 32}\", \"--maxmemory\", \"512mb\", \"--maxmemory-policy\", \"allkeys-lru\", \"--appendonly\", \"yes\"]\n    environment:\n      REDIS_PASSWORD: \"${REDIS_PASSWORD}\"\n    volumes:\n      - wm_redis:/data\n    expose:\n      - \"6379\"\n    security_opt:\n      - no-new-privileges:true\n    mem_limit: 768m\n    healthcheck:\n      test: [\"CMD-SHELL\", \"redis-cli -a \\\"$$REDIS_PASSWORD\\\" --no-auth-warning ping | grep -q PONG\"]\n      interval: 15s\n      timeout: 5s\n      retries: 10\n    logging:\n      driver: json-file\n      options:\n        max-size: \"10m\"\n        max-file: \"3\"\n\n  redis-rest:\n    # Upstash-compatible REST proxy; SRH_TOKEN is the bearer the app presents.\n    image: hiett/serverless-redis-http:latest\n    container_name: worldmonitor-redis-rest\n    restart: unless-stopped\n    environment:\n      SRH_MODE: env\n      SRH_TOKEN: \"${REDIS_TOKEN}\"\n      SRH_CONNECTION_STRING: \"redis://:${REDIS_PASSWORD}@redis:6379\"\n    expose:\n      - \"80\"\n    depends_on:\n      redis:\n        condition: service_healthy\n    security_opt:\n      - no-new-privileges:true\n    mem_limit: 128m\n    logging:\n      driver: json-file\n      options:\n        max-size: \"10m\"\n        max-file: \"3\"\n\nvolumes:\n  wm_redis:",
+    "default_port": 3000,
+    "container_service_name": "worldmonitor",
+    "env_vars": [
+      {
+        "name": "WM_SESSION_SECRET",
+        "default": "generate: openssl rand -hex 32",
+        "description": "Signs browser sessions and cookies. Validated by docker/validate-session-secret.mjs at container entry; the app refuses to start without it. Rotating it invalidates all active sessions.",
+        "required": true
+      },
+      {
+        "name": "REDIS_PASSWORD",
+        "default": "generate: openssl rand -hex 32",
+        "description": "Redis AUTH password passed to redis-server --requirepass and embedded in SRH_CONNECTION_STRING. No shipped default: both Redis-facing containers fail fast when unset (upstream issue #3804).",
+        "required": true
+      },
+      {
+        "name": "REDIS_TOKEN",
+        "default": "generate: openssl rand -hex 32",
+        "description": "Bearer token for the Upstash-compatible REST proxy (SRH_TOKEN). Presented by the app and relay as UPSTASH_REDIS_REST_TOKEN; must match the proxy exactly or every cache read returns 401.",
+        "required": true
+      },
+      {
+        "name": "RELAY_SHARED_SECRET",
+        "default": "generate: openssl rand -hex 32",
+        "description": "Shared secret authenticating ais-relay writes into the app/Redis pipeline. Required by the compose interpolation; a mismatch silently drops live AIS, conflict, and market events.",
+        "required": true
+      },
+      {
+        "name": "WM_IMAGE_TAG",
+        "default": "2.11.12",
+        "description": "Pins ghcr.io/koala73/worldmonitor-selfhosted. Release tags drop the leading v: GitHub release v2.11.12 maps to image tag 2.11.12. Never run the floating main tag in production.",
+        "required": true
+      },
+      {
+        "name": "LLM_API_URL",
+        "default": "",
+        "description": "Base URL of any OpenAI-compatible endpoint for server-side summarization and forecasts, e.g. http://ollama:11434/v1 for local Ollama or https://openrouter.ai/api/v1. Pair with LLM_API_KEY and LLM_MODEL; empty disables hosted-style AI while the dashboard still renders.",
+        "required": false
+      },
+      {
+        "name": "OPENROUTER_API_KEY",
+        "default": "",
+        "description": "OpenRouter key for AI summarization and forecast enrichment (free tier allows 50 requests/day). Anonymous translation budgets are counted on cache misses only and require a working Redis REST proxy.",
+        "required": false
+      },
+      {
+        "name": "WORLDMONITOR_VALID_KEYS",
+        "default": "",
+        "description": "Comma-separated operator keys accepted by the MCP server and REST API through the X-WorldMonitor-Key header. Generate one per integration so you can revoke a single client without rotating everything.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "worldmonitor.example.com {\n\tencode zstd gzip\n\t# The in-container nginx already splits static SPA assets from the Node API\n\t# (port 46123) and the WebSocket relay path, so a single upstream is correct.\n\t# Caddy v2 forwards WebSocket Upgrade/Connection headers automatically;\n\t# flush_interval -1 disables response buffering for streaming LLM output.\n\treverse_proxy 127.0.0.1:3000 {\n\t\tflush_interval -1\n\t}\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Preflight the host and clone the verified release",
+      "description": "Require Docker Engine 24+ with the compose plugin, at least 4 GB RAM, 2 vCPU, and 20 GB free disk. Clone the exact verified tag so the relay build context matches the pinned app image; building the TypeScript app image itself on a small VPS is slow and unnecessary because GHCR publishes it prebuilt.",
+      "commands": "docker --version && docker compose version\nfree -m && nproc && df -h /var/lib/docker\ngit clone --depth 1 --branch v2.11.12 https://github.com/koala73/worldmonitor.git ~/worldmonitor\ncd ~/worldmonitor"
+    },
+    {
+      "step_title": "2. Generate the four mandatory secrets into .env",
+      "description": "Upstream ships no default secrets: REDIS_PASSWORD, REDIS_TOKEN, WM_SESSION_SECRET, and RELAY_SHARED_SECRET are fail-fast variables. Add optional feed keys (AISSTREAM_API_KEY for live ship tracking, FINNHUB/FRED/EIA for markets and energy) and either OPENROUTER_API_KEY or the LLM_API_URL/LLM_API_KEY/LLM_MODEL trio for AI features.",
+      "commands": "cd ~/worldmonitor\ncat > .env <<EOF\nWM_IMAGE_TAG=2.11.12\nWM_PORT=3000\nREDIS_PASSWORD=$(openssl rand -hex 32)\nREDIS_TOKEN=$(openssl rand -hex 32)\nWM_SESSION_SECRET=$(openssl rand -hex 32)\nRELAY_SHARED_SECRET=$(openssl rand -hex 32)\nWORLDMONITOR_VALID_KEYS=$(openssl rand -hex 16)\nWORLDMONITOR_PUBLIC_HTTPS=1\nWM_TRUSTED_PROXY_CIDRS=172.16.0.0/12\nAISSTREAM_API_KEY=\nOPENROUTER_API_KEY=\nLLM_API_URL=\nLLM_API_KEY=\nLLM_MODEL=\nEOF\nchmod 600 .env"
+    },
+    {
+      "step_title": "3. Save the hardened compose file and start the stack",
+      "description": "Write the compose_yaml from this guide to docker-compose.yml in the repo root. It pulls the pinned app image, builds only the lightweight relay from Dockerfile.relay, keeps Redis and the REST proxy off published ports, and enables Redis AOF persistence with a 512 MB LRU ceiling.",
+      "commands": "cd ~/worldmonitor\n# save the guide's compose_yaml as docker-compose.yml first\ndocker compose pull worldmonitor redis redis-rest\ndocker compose up -d --build\ndocker compose ps"
+    },
+    {
+      "step_title": "4. Verify health, Redis auth, and memory headroom",
+      "description": "Confirm nginx returns 200 on the SPA root, Redis answers PING through the password, and no container is crash-looping. Watch docker stats for two minutes: the relay settles after loading gazetteers and the first digest-warm cycle; sustained RSS above the mem_limit ceilings means the host is undersized.",
+      "commands": "curl -fsS -o /dev/null -w '%{http_code}\\n' http://127.0.0.1:3000/\ndocker compose exec redis redis-cli -a \"$(grep ^REDIS_PASSWORD .env | cut -d= -f2)\" --no-auth-warning ping\ndocker stats --no-stream\ndocker compose logs --tail=50 worldmonitor ais-relay"
+    },
+    {
+      "step_title": "5. Terminate TLS with Caddy and confirm proxy headers",
+      "description": "Install the reverse_proxy_caddyfile from this guide. WORLDMONITOR_PUBLIC_HTTPS=1 makes the app mark cookies Secure behind your TLS terminator, and WM_TRUSTED_PROXY_CIDRS lets the in-container nginx trust X-Forwarded-For from the Docker bridge so rate limits key on real client IPs instead of the proxy address.",
+      "commands": "sudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy\ncurl -fsS -o /dev/null -w '%{http_code}\\n' https://worldmonitor.example.com/\ndocker compose exec worldmonitor wget -qO- http://127.0.0.1:8080/ >/dev/null && echo app-ok"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "required variable REDIS_TOKEN is missing a value: generate with openssl rand -hex 32",
+      "cause": "Compose :? interpolation fail-fast. Upstream deliberately ships no default secrets (issue #3804); .env is missing, not loaded from the compose directory, or one of REDIS_TOKEN/REDIS_PASSWORD/WM_SESSION_SECRET/RELAY_SHARED_SECRET is empty.",
+      "fix_commands": "grep -E '^(REDIS_TOKEN|REDIS_PASSWORD|WM_SESSION_SECRET|RELAY_SHARED_SECRET)=' .env\n# regenerate any empty value, then:\nopenssl rand -hex 32\ndocker compose up -d"
+    },
+    {
+      "error_signature": "502 missing dependency (Node sidecar cannot resolve package '@upstash/ratelimit')",
+      "cause": "A custom or slimmed image build skipped the runtime-deps stage. Unbundled raw api/*.js handlers are not packed by docker/build-handlers.mjs and still import production packages at runtime; without docker/runtime-package.json's node_modules the sidecar dispatches the route and fails with 502.",
+      "fix_commands": "# use the published multi-stage image instead of a hand-rolled build:\ndocker compose pull worldmonitor\ndocker compose up -d worldmonitor\ndocker compose logs --tail=30 worldmonitor"
+    },
+    {
+      "error_signature": "worldmonitor-ais-relay exited with code 137 (OOMKilled)",
+      "cause": "On 2 GB hosts the relay's startup gazetteer loads (outbreak-places.json, ticker tables, publisher maps) plus rolling Jaccard-dedup corpora and digest-warm bursts exceed available RAM; the kernel OOM-killer reaps the Node process mid-cycle.",
+      "fix_commands": "free -m\ndmesg -T | grep -i -E 'oom|killed process' | tail -n 10\n# move to a >= 4 GB host; keep the heap cap so V8 fails inside the container:\n# NODE_OPTIONS=--max-old-space-size=1024 and mem_limit: 1200m on ais-relay\ndocker compose up -d ais-relay"
+    },
+    {
+      "error_signature": "Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/app/shared/url-classifier.js'",
+      "cause": "Cherry-picked COPY lists in the cron/seed Dockerfiles drift when a shared/*.js file gains a new cross-file import. Upstream documents this exact crash for the digest-notifications image and switched several seeders to shipping the full scripts/ and shared/ trees.",
+      "fix_commands": "git fetch --tags\ngit checkout v2.11.12\ndocker compose build --no-cache ais-relay\ndocker compose up -d ais-relay"
+    },
+    {
+      "error_signature": "WebSocket connection to wss://worldmonitor.example.com/... failed (live layers frozen)",
+      "cause": "The outer proxy buffers or strips WebSocket Upgrade headers, or WORLDMONITOR_PUBLIC_HTTPS is unset so the app mis-detects plain HTTP behind TLS termination and mishandles Secure cookies. Browser live updates ride the relay fan-out through the app's nginx.",
+      "fix_commands": "# Caddy v2 upgrades WebSockets automatically; disable buffering for streams:\n#   reverse_proxy 127.0.0.1:3000 { flush_interval -1 }\ngrep -E '^(WORLDMONITOR_PUBLIC_HTTPS|WM_TRUSTED_PROXY_CIDRS)=' .env\nsudo caddy reload --config /etc/caddy/Caddyfile\ndocker compose up -d worldmonitor"
+    },
+    {
+      "error_signature": "Upstash REST command failed: 401 Unauthorized (anonymous translation refused)",
+      "cause": "Token or password skew between containers: SRH_TOKEN must equal REDIS_TOKEN, and the password inside SRH_CONNECTION_STRING must equal REDIS_PASSWORD. Translation budgets and rate limits require a working Redis REST path; without it anonymous translation is refused by design.",
+      "fix_commands": "docker compose exec redis-rest sh -c 'wget -qO- --header=\"Authorization: Bearer $SRH_TOKEN\" http://127.0.0.1/ping'\ndocker compose logs --tail=30 redis-rest\n# align .env values, then:\ndocker compose up -d redis-rest worldmonitor ais-relay"
+    }
+  ],
+  "architecture_notes": "Process topology. The published ghcr.io/koala73/worldmonitor-selfhosted image is a supervisord container running two processes: nginx on port 8080 serving the compiled Vite SPA (try_files falls back to /dashboard.html), and a Node 24 sidecar (local-api-server.mjs) on internal port 46123 that terminates REST and MCP requests. nginx performs the path split internally, so an outer reverse proxy only ever talks to 8080. The sidecar reaches Redis over the Upstash-compatible REST protocol (UPSTASH_REDIS_REST_URL=http://redis-rest:80), where a serverless-redis-http proxy translates HTTP into RESP against redis:6379. A separate ais-relay container runs scripts/ais-relay.cjs: a WebSocket server on 3004 ingesting AISStream ship positions, Telegram OSINT channels, RSS digests, conflict and market alert feeds, then fanning events to browsers through the app via WS_RELAY_URL. RELAY_SHARED_SECRET authenticates relay-to-app writes.\n\nMemory behavior. The relay is the dominant heap consumer: it require()s gazetteers, ticker tables, and publisher-family maps at startup and keeps rolling story corpora for Jaccard dedup and cross-source corroboration. Digest-warm cycles and breaking-news bursts allocate hundreds of megabytes transiently; on a 2 GB host the kernel OOM-killer reaps it (exit 137). The Node sidecar spikes when concurrent summarize-article calls buffer LLM JSON. Upstream's hosted cron seeders cap heaps explicitly (NODE_OPTIONS --max-old-space-size=1024 for PortWatch, 8192 for resilience validation); apply the same discipline with mem_limit and a V8 old-space cap if you run seeders yourself.\n\nPersistence and scaling. The app and relay are stateless; Redis AOF is the only durable state, holding cached briefs, risk scores, digest accumulators, @upstash/ratelimit budgets, and incident cursors. Losing the Redis volume silently resets alert dedup and translation budgets. Scaling bottlenecks: one Node event loop per container, a single relay publisher (do not horizontally duplicate it, since it owns theater-posture and dedup state), and per-request Redis REST round-trips. Vertical scaling to 4 vCPU and 8 GB absorbs roughly 50-100 concurrent dashboard users because content is cached once in Redis and shared across visitors; marginal per-user cost is WebSocket fan-out buffers and JSON serialization, about 0.25 GB per 10 active users.",
+  "faqs": [
+    {
+      "question": "Does self-hosted World Monitor need a GPU or a local LLM?",
+      "answer": "No. The dashboard, REST API, and MCP server are CPU-only Node 24 processes. AI summarization is optional: point LLM_API_URL/LLM_API_KEY/LLM_MODEL at any OpenAI-compatible endpoint, including a local Ollama instance, or use OPENROUTER_API_KEY. A GPU only enters the picture if you choose to run Ollama yourself, in which case size VRAM by the model tier (6 GB for a 7B Q4 model, 44 GB for a 70B Q4 model)."
+    },
+    {
+      "question": "How do MCP and REST clients authenticate against a self-hosted instance?",
+      "answer": "Set WORLDMONITOR_VALID_KEYS to one or more operator keys and send them in the X-WorldMonitor-Key header on MCP and REST calls. Issue a distinct key per integration so a leaked client can be revoked by removing its entry and restarting the app container, without rotating the session or relay secrets."
+    },
+    {
+      "question": "Can I run the full stack on a 2 GB VPS?",
+      "answer": "Not reliably. At rest the Node sidecar, relay, nginx, Redis, and the REST proxy already consume 1.5-2 GB, and the relay's digest-warm and corroboration bursts push past that. The kernel OOM-kills the relay (exit 137) and live layers go stale. Treat 4 GB RAM / 2 vCPU as the production floor and cap the relay heap with --max-old-space-size=1024 so failures stay container-local."
+    },
+    {
+      "question": "What is the difference between self-hosting and World Monitor Pro at $39.99/month?",
+      "answer": "Self-hosting gives you the full Docker stack with your own data-provider and LLM keys at zero license cost (AGPL-3.0), but you operate Redis, the relay, and feed quotas yourself. Pro adds the hosted WM Analyst chat, Scenario Engine, scheduled digests and alerts, and higher MCP limits. The self-hosted desktop-key cloud relay is off by default, so nothing leaves your install unless a user explicitly enters a paid key."
+    },
+    {
+      "question": "How do I back up and upgrade safely?",
+      "answer": "All durable state lives in the wm_redis volume (AOF) plus your .env secrets. Snapshot the volume and store .env externally before upgrading. Pin WM_IMAGE_TAG to a release number without the leading v (v2.11.12 becomes 2.11.12), pull, and recreate; never rotate WM_SESSION_SECRET and RELAY_SHARED_SECRET casually, since the first invalidates sessions and the second breaks relay ingestion until both sides match."
+    },
+    {
+      "question": "Does the self-hosted image phone home or include analytics?",
+      "answer": "In docker mode LOCAL_API_CLOUD_FALLBACK=false and the desktop-key relay stays off until a user enters a key, so API traffic does not fall back to the hosted cloud. Analytics and live-media panels are build-time Vite switches: to strip the Umami tag and media embeds, build the app image yourself with VITE_ANALYTICS_ENABLED=false and VITE_LIVE_MEDIA_PANELS_ENABLED=false; these ARGs only take effect with --build, not when pulling the published image."
+    }
+  ]
+}
