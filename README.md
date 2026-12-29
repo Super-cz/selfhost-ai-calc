@@ -7,7 +7,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 
 ---
 
-## Verified Self-Hosting Sizing Matrix (30 Tools)
+## Verified Self-Hosting Sizing Matrix (31 Tools)
 
 | Tool Calculator | Category | Min RAM | Base CPU | GPU Needed | Cheapest Matched Host | Interactive Tool |
 | :--- | :--- | ---: | ---: | :--- | :--- | :--- |
@@ -21,6 +21,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 | [`litellm`](https://super-cz.github.io/selfhost-ai-calc/tools/litellm/) | AI Gateway | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/litellm/) |
 | [`nanobot`](https://super-cz.github.io/selfhost-ai-calc/tools/nanobot/) | AI Agents | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/nanobot/) |
 | [`tooljet`](https://super-cz.github.io/selfhost-ai-calc/tools/tooljet/) | Workflow Automation | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/tooljet/) |
+| [`next-ai-draw-io`](https://super-cz.github.io/selfhost-ai-calc/tools/next-ai-draw-io/) | MCP Servers | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/next-ai-draw-io/) |
 | [`qdrant`](https://super-cz.github.io/selfhost-ai-calc/tools/qdrant/) | RAG & Vector DB | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/qdrant/) |
 | [`ffmpeg-skill`](https://super-cz.github.io/selfhost-ai-calc/tools/ffmpeg-skill/) | MCP Servers | 4.0 GB | 4 vCPU | Optional | $8.49/mo (Hetzner CX32) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/ffmpeg-skill/) |
 | [`trail-code`](https://super-cz.github.io/selfhost-ai-calc/tools/trail-code/) | MCP Servers | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/trail-code/) |
