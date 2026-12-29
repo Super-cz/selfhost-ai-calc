@@ -3,12 +3,12 @@
 Automated Headless WorkBuddy (@tencent-ai/codebuddy-code) CI Runner for SelfHostCalc.
 Pure Python 3.12 standard library only.
 
-Quality-First Cross-Vendor Flagship Architecture (~115-130 credits/day on 1 flagship guide/day):
-- Pass 1 (Deep Engineering Draft): Kimi-K3.1-Pro (kimi-k3.1-pro, 0.97x, max effort, 1M context).
-- Pass 2 (Independent Cross-Vendor Adversarial SRE Audit): GLM-5.4 (glm-5.4, 0.69x, max effort, 1M context).
-- Fallbacks: Qwen4-Max 2.4T (qwen4-max, 0.53x, xhigh, 1M context) and MiniMax-M4 (minimax-m4, 0.35x).
-- Deep GitHub manifest prefetch (root + docker/ + deploy/ + charts/, up to 10 upstream files).
-- No artificial Pass-2 skipping or low-cost model handcuffs; full two-stage flagship verification every run.
+Quality-First Fast Cross-Vendor Flagship Architecture (~95-120 credits/day on 1 curated guide/day):
+- Pass 1 (Deep Engineering Draft): Qwen4-Max 2.4T (qwen4-max, 0.53x, xhigh effort, 1M ctx / 128K out).
+- Pass 2 (Independent Cross-Vendor Adversarial SRE Audit): MiniMax-M4 (minimax-m4, 0.35x, xhigh effort, 1M ctx / 128K out).
+- Fallbacks: DeepSeek-V4-Pro (deepseek-v4-pro, 0.51x, 1M/128K) and Step-5 (step-5, 0.33x, 1M/64K).
+- Deep GitHub manifest prefetch (root + docker/ + deploy/, up to 10 upstream files) with strict `--tools Read,Write,Edit,Bash` (zero WebFetch/WebSearch/subagent bloat).
+- Excludes slow 32K-output timeout-prone models (kimi-k3.1-pro, glm-5.4).
 """
 
 from __future__ import annotations
@@ -54,11 +54,11 @@ STRICT_AUTH_ERROR_MARKERS = (
 
 def load_pipeline_model_defaults() -> dict[str, Any]:
     defaults: dict[str, Any] = {
-        "primary": "kimi-k3.1-pro",
-        "audit_model": "glm-5.4",
-        "fallback": "qwen4-max",
-        "secondary_fallback": "minimax-m4",
-        "effort": "max",
+        "primary": "qwen4-max",
+        "audit_model": "minimax-m4",
+        "fallback": "deepseek-v4-pro",
+        "secondary_fallback": "step-5",
+        "effort": "xhigh",
         "context_window": "1m",
         "target_daily_credits": 120,
         "auto_upgrade_families": True,
@@ -152,27 +152,25 @@ def parse_credits_multiplier(raw: Any) -> float:
 def parse_family_version(model_id: str, family: str) -> tuple[int, int, int] | None:
     """Parse flagship (non-flash/non-lite) model version tuples for same-family upgrades."""
     low = model_id.lower()
-    if any(skip in low for skip in ("flash", "lite", "free", "preview", "image", "video", "dev", "turbo")):
+    if any(skip in low for skip in ("flash", "lite", "free", "preview", "image", "video", "dev", "turbo", "highspeed")):
         return None
-    if family == "kimi":
-        m = re.match(r"^kimi-k(\d+)(?:\.(\d+))?(?:-(\d+))?(?:-pro|-max)?$", low)
-        if not m:
-            return None
-        return (int(m.group(1)), int(m.group(2) or 0), 2 if ("-pro" in low or "-max" in low) else 1)
-    if family == "glm":
-        m = re.match(r"^glm-(\d+)(?:\.(\d+))?(?:-pro|-max)?$", low)
-        if not m:
-            return None
-        return (int(m.group(1)), int(m.group(2) or 0), 2 if ("-pro" in low or "-max" in low) else 1)
     if family == "qwen":
         m = re.match(r"^qwen(\d+)(?:\.(\d+))?(?:-max|-pro)?$", low)
         if not m:
             return None
         return (int(m.group(1)), int(m.group(2) or 0), 2 if ("-max" in low or "-pro" in low) else 1)
     if family == "minimax":
-        if "highspeed" in low:
-            return None
         m = re.match(r"^minimax-m(\d+)(?:\.(\d+))?(?:-pro|-max)?$", low)
+        if not m:
+            return None
+        return (int(m.group(1)), int(m.group(2) or 0), 2 if ("-pro" in low or "-max" in low) else 1)
+    if family == "deepseek":
+        m = re.match(r"^deepseek-v(\d+)(?:\.(\d+))?(?:-pro|-max)?$", low)
+        if not m:
+            return None
+        return (int(m.group(1)), int(m.group(2) or 0), 2 if ("-pro" in low or "-max" in low) else 1)
+    if family == "step":
+        m = re.match(r"^step-(\d+)(?:\.(\d+))?(?:-pro|-max)?$", low)
         if not m:
             return None
         return (int(m.group(1)), int(m.group(2) or 0), 2 if ("-pro" in low or "-max" in low) else 1)
@@ -181,7 +179,7 @@ def parse_family_version(model_id: str, family: str) -> tuple[int, int, int] | N
 
 def infer_family(model_id: str) -> str:
     low = model_id.lower()
-    for prefix, fam in (("kimi-", "kimi"), ("glm-", "glm"), ("qwen", "qwen"), ("minimax-", "minimax")):
+    for prefix, fam in (("qwen", "qwen"), ("minimax-", "minimax"), ("deepseek-", "deepseek"), ("step-", "step")):
         if low.startswith(prefix):
             return fam
     return ""
@@ -194,11 +192,11 @@ def is_eligible_flagship_model(model_obj: dict[str, Any]) -> bool:
         return False
     if int(model_obj.get("maxInputTokens") or 0) < 960_000:
         return False
-    if parse_credits_multiplier(model_obj.get("credits")) <= 0.0:
+    # Exclude 32K-output slow/vision models (e.g. kimi-k3.1-pro, glm-5.4) that chronically hit 540s timeouts
+    if int(model_obj.get("maxOutputTokens") or 0) < 64_000:
         return False
-    reasoning = model_obj.get("reasoning") or {}
-    supported = reasoning.get("supportedEfforts")
-    if isinstance(supported, list) and not any(e in supported for e in ("xhigh", "max")):
+    mult = parse_credits_multiplier(model_obj.get("credits"))
+    if mult <= 0.0 or mult > 0.70:
         return False
     return True
 
@@ -211,7 +209,7 @@ def evaluate_live_models(
     known_ids: list[str],
     auto_upgrade: bool = True,
 ) -> tuple[str, str, str]:
-    """Query live Tencent /v3/config catalog to verify models and auto-upgrade newer flagships."""
+    """Query live Tencent /v3/config catalog to verify models and auto-upgrade newer fast 1M/64K+ flagships."""
     tok = wb_env.get("CODEBUDDY_AUTH_TOKEN", "").strip()
     api_key = wb_env.get("CODEBUDDY_API_KEY", "").strip()
     headers = {
@@ -282,9 +280,9 @@ def evaluate_live_models(
     chosen_fallback = resolve_best(fallback)
 
     for slot, chain in (
-        ("primary", [chosen_primary, "kimi-k3.1-pro", "qwen4-max", "glm-5.4", "minimax-m4"]),
-        ("audit", [chosen_audit, "glm-5.4", "qwen4-max", "minimax-m4"]),
-        ("fallback", [chosen_fallback, "qwen4-max", "minimax-m4", "deepseek-v4-pro"]),
+        ("primary", [chosen_primary, "qwen4-max", "deepseek-v4-pro", "minimax-m4", "step-5"]),
+        ("audit", [chosen_audit, "minimax-m4", "deepseek-v4-pro", "step-5"]),
+        ("fallback", [chosen_fallback, "deepseek-v4-pro", "minimax-m4", "step-5"]),
     ):
         picked = next((m for m in chain if m in by_id), chain[0])
         if slot == "primary":
@@ -584,10 +582,10 @@ def invoke_codebuddy(
     prompt: str,
     model: str,
     fallback_model: str | None = None,
-    effort: str = "max",
+    effort: str = "xhigh",
     context_window: str = "1m",
-    max_turns: int = 28,
-    timeout_sec: int = 540,
+    max_turns: int = 20,
+    timeout_sec: int = 600,
 ) -> tuple[int, str, str, bool, float]:
     cmd = [
         codebuddy_bin,
@@ -601,8 +599,10 @@ def invoke_codebuddy(
         context_window,
         "--max-turns",
         str(max_turns),
+        "--tools",
+        "Read,Write,Edit,Bash",
         "--disallowedTools",
-        "WebFetch,WebSearch",
+        "WebFetch,WebSearch,Agent,Task",
         "--output-format",
         "json",
         "--no-session-persistence",
@@ -615,7 +615,7 @@ def invoke_codebuddy(
     print(
         f"Invoking WorkBuddy CLI: model={model}, fallback={fallback_model or 'none'}, "
         f"effort={effort}, context_window={context_window}, max_turns={max_turns}, "
-        f"disallowedTools=WebFetch,WebSearch, cwd={workdir}"
+        f"tools=Read,Write,Edit,Bash, cwd={workdir}"
     )
     proc = subprocess.run(
         cmd,
@@ -680,10 +680,11 @@ def invoke_with_fallback(
     max_turns: int,
     timeout_sec: int,
     out_path: Path,
-) -> tuple[str, str, float]:
+) -> tuple[str, str, float, bool]:
     stdout_last = ""
     stderr_last = ""
     stage_credits = 0.0
+    had_timeout = False
     models_to_try = [primary_model]
     if fallback_model and fallback_model != primary_model:
         models_to_try.append(fallback_model)
@@ -712,7 +713,7 @@ def invoke_with_fallback(
                     out_path.write_text(json.dumps(recovered, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
                     print(f"[{stage_name}] Recovered JSON draft from CLI stdout (model={model}).")
             if not cli_err and rc == 0 and out_path.exists():
-                return out, err, stage_credits
+                return out, err, stage_credits, had_timeout
             if idx + 1 < len(models_to_try):
                 print(
                     f"[{stage_name}] Model '{model}' did not produce clean output "
@@ -722,17 +723,18 @@ def invoke_with_fallback(
         except PermissionError:
             raise
         except subprocess.TimeoutExpired:
+            had_timeout = True
             print(f"[{stage_name}] Model '{model}' timed out after {timeout_sec}s.")
             if out_path.exists():
                 ok_so_far, msg_so_far = run_validate(out_path)
                 if ok_so_far:
                     print(f"[{stage_name}] Output file already valid on disk after timeout: {msg_so_far}")
-                    return stdout_last, stderr_last, stage_credits
+                    return stdout_last, stderr_last, stage_credits, had_timeout
             if idx + 1 < len(models_to_try):
                 print(f"[{stage_name}] Failing over after timeout to '{models_to_try[idx + 1]}'.")
             else:
                 raise
-    return stdout_last, stderr_last, stage_credits
+    return stdout_last, stderr_last, stage_credits, had_timeout
 
 
 def run_validate(out_file: Path) -> tuple[bool, str]:
@@ -750,7 +752,7 @@ def main() -> int:
     default_primary = os.environ.get("CODEBUDDY_MODEL", "").strip() or str(cfg_defaults["primary"])
     default_audit = os.environ.get("CODEBUDDY_AUDIT_MODEL", "").strip() or str(cfg_defaults["audit_model"])
     default_fallback = os.environ.get("CODEBUDDY_FALLBACK_MODEL", "").strip() or str(cfg_defaults["fallback"])
-    secondary_fallback = str(cfg_defaults.get("secondary_fallback") or "minimax-m4")
+    secondary_fallback = str(cfg_defaults.get("secondary_fallback") or "step-5")
     default_effort = os.environ.get("CODEBUDDY_EFFORT", "").strip() or str(cfg_defaults["effort"])
     default_ctx = os.environ.get("CODEBUDDY_CONTEXT_WINDOW", "").strip() or str(cfg_defaults["context_window"])
 
@@ -840,19 +842,20 @@ def main() -> int:
     shutil.copyfile(WB_HELPER, helper_tmp)
 
     total_credits = 0.0
+    p1_had_timeout = False
 
     with tempfile.TemporaryDirectory(prefix="wb_work_") as tmpdir:
         workdir = Path(tmpdir)
         pass1_prompt = f"""You are a Principal AI Infrastructure & Linux Systems SRE authoring a flagship, production-grade English self-hosting guide and hardware sizing specification for SelfHostCalc.
 
-All upstream repository evidence is pre-staged locally in /tmp (do NOT invoke curl or external network requests):
+All upstream repository evidence is pre-staged locally in /tmp (do NOT invoke curl or external network requests; work directly without spawning subagents):
 1. `{task_path}` — Target repository metadata, live OpenRouter LLM pricing snapshot, and `required_output_schema`.
 2. `{extra_ctx_path}` — Up to 10 real upstream deployment manifests (root & nested `docker/` or `deploy/` Compose files, Dockerfiles, `.env` templates, build manifests, README, and verified release tag).
 3. `{style_ref_tmp}` — Benchmark reference (`dify.json`) illustrating the required architectural depth and zero-fluff engineering rigor.
 4. `{helper_tmp}` — Strict validator (`python3 {helper_tmp} validate {out_path}`).
 
 QUALITY-FIRST REQUIREMENTS:
-- Read the 3 input files in `/tmp`, deeply analyze every real container, runtime dependency, database, cache, vector store, port binding, and volume mount, then write `{out_path}` directly.
+- Read the 3 input files in `/tmp`, deeply analyze every real container, runtime dependency, database, cache, vector store, port binding, and volume mount, then write `{out_path}` in one clean pass.
 - `slug` MUST be `{target_slug}` verbatim.
 - `category` MUST be one of: Workflow Automation, AI Agents, LLM Inference, AI Gateway, RAG & Vector DB, MCP Servers.
 - `verified_version`: use the exact release tag/version from `{extra_ctx_path}` or repo facts (never hallucinate version numbers).
@@ -868,7 +871,7 @@ After writing `{out_path}`, run:
 and resolve any issues until `VALIDATION_OK` is printed."""
 
         try:
-            _, _, p1_credits = invoke_with_fallback(
+            _, _, p1_credits, p1_had_timeout = invoke_with_fallback(
                 stage_name="Pass-1",
                 codebuddy_bin=codebuddy_bin,
                 env=wb_env,
@@ -878,8 +881,8 @@ and resolve any issues until `VALIDATION_OK` is printed."""
                 fallback_model=fallback_model,
                 effort=args.effort,
                 context_window=args.context_window,
-                max_turns=28,
-                timeout_sec=540,
+                max_turns=20,
+                timeout_sec=600,
                 out_path=out_path,
             )
             total_credits += p1_credits
@@ -894,21 +897,22 @@ and resolve any issues until `VALIDATION_OK` is printed."""
 
         pass1_backup: str | None = None
         valid1, val_msg1 = run_validate(out_path)
-        print(f"Post-Pass-1 check: {val_msg1} (credits_so_far={total_credits:.2f})")
+        print(f"Post-Pass-1 check: {val_msg1} (credits_so_far={total_credits:.2f}, p1_timeout={p1_had_timeout})")
         if valid1:
             pass1_backup = out_path.read_text(encoding="utf-8")
 
-        # Pass 2 ALWAYS runs on an independent cross-vendor flagship model for adversarial SRE verification
-        if out_path.exists():
-            pass2_prompt = f"""You are an independent Principal SRE Reviewer performing an adversarial technical audit and quality upgrade on `{out_path}` against the primary upstream source files in `{task_path}` and `{extra_ctx_path}` (do NOT access external URLs).
+        # Pass 2 runs on an independent cross-vendor flagship model in all normal runs.
+        # Only skip Pass 2 if Pass 1 ALREADY burned server credits on a timeout+failover AND produced a valid guide.
+        if out_path.exists() and not (p1_had_timeout and valid1):
+            pass2_prompt = f"""You are an independent Principal SRE Reviewer performing an adversarial technical audit and quality upgrade on `{out_path}` against the primary upstream source files in `{task_path}` and `{extra_ctx_path}` (do NOT access external URLs or spawn subagents).
 
-Audit and upgrade `{out_path}` in-place:
+Audit and upgrade `{out_path}` in-place in 2–4 concise tool steps:
 1. Factual & Manifest Audit: Cross-verify every Docker image name/tag, build context, container port, host loopback port (`127.0.0.1`), volume path, healthcheck command, and environment variable in `docker_compose_template` against `{extra_ctx_path}`. Eliminate any discrepancy between `default_port`, `compose_yaml`, `deployment_steps`, and `reverse_proxy_caddyfile`.
 2. Sizing Math Audit: Verify `hardware_profile.memory_breakdown_gb` (`app_core + database_cache + vector_index + os_headroom`) equals `base_ram_gb`, and confirm `requires_gpu` and `base_vcpu` reflect the actual runtime stack.
 3. Editorial & SRE Depth Upgrade: Tighten `verdict_150w` so every sentence carries concrete technical signal; enrich `architecture_notes` and `troubleshooting` with real-world failure modes (permissions, migrations, OOM/cgroup limits, reverse-proxy WebSockets/CORS) and verified shell commands. Ensure >= 1,100 substantive English words and zero placeholder strings.
 4. Run `python3 {helper_tmp} validate {out_path}` and confirm `VALIDATION_OK`."""
             try:
-                _, _, p2_credits = invoke_with_fallback(
+                _, _, p2_credits, _ = invoke_with_fallback(
                     stage_name="Pass-2",
                     codebuddy_bin=codebuddy_bin,
                     env=wb_env,
@@ -918,8 +922,8 @@ Audit and upgrade `{out_path}` in-place:
                     fallback_model=audit_fallback,
                     effort=args.effort,
                     context_window=args.context_window,
-                    max_turns=18,
-                    timeout_sec=420,
+                    max_turns=14,
+                    timeout_sec=480,
                     out_path=out_path,
                 )
                 total_credits += p2_credits
@@ -939,6 +943,8 @@ Audit and upgrade `{out_path}` in-place:
                     if not ok_after:
                         out_path.write_text(pass1_backup, encoding="utf-8")
                         print("Restored valid Pass 1 backup after Pass 2 exception.")
+        elif p1_had_timeout and valid1:
+            print("Pass-2 skipped to prevent timeout double-billing cascade after Pass-1 failover already produced VALIDATION_OK.")
 
         # Final validation + up to 1 flagship repair pass
         valid, val_msg = run_validate(out_path)
@@ -949,7 +955,7 @@ Audit and upgrade `{out_path}` in-place:
 Read `{task_path}`, `{extra_ctx_path}`, and `{style_ref_tmp}`. Fix `{out_path}` so every single error is resolved, then verify by running:
 `python3 {helper_tmp} validate {out_path}`"""
             try:
-                _, _, rep_credits = invoke_with_fallback(
+                _, _, rep_credits, _ = invoke_with_fallback(
                     stage_name="Repair",
                     codebuddy_bin=codebuddy_bin,
                     env=wb_env,

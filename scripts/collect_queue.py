@@ -567,7 +567,7 @@ def build_today_queue(skip_github: bool = False) -> dict[str, Any]:
         "mode": mode,
         "days_since_launch": days_since,
         "daily_quota": quota,
-        "target_credits_estimate": "~115-130 credits/day (1 curated flagship guide, cross-vendor Kimi-K3.1-Pro + GLM-5.4 at max effort)",
+        "target_credits_estimate": "~95-120 credits/day (1 curated flagship guide, cross-vendor Qwen4-Max 2.4T + MiniMax-M4 at xhigh effort)",
         "task_count": len(tasks),
         "tasks": tasks,
     }

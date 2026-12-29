@@ -15,24 +15,24 @@ on:
           - '2'
           - '3'
       model:
-        description: 'Pass-1 Primary Flagship Model ID (default: kimi-k3.1-pro)'
-        required: false
-        default: 'kimi-k3.1-pro'
-        type: string
-      audit_model:
-        description: 'Pass-2 Cross-Vendor SRE Audit Model ID (default: glm-5.4)'
-        required: false
-        default: 'glm-5.4'
-        type: string
-      fallback_model:
-        description: 'Fallback Flagship Model ID (default: qwen4-max)'
+        description: 'Pass-1 Primary Flagship Model ID (default: qwen4-max)'
         required: false
         default: 'qwen4-max'
         type: string
-      effort:
-        description: 'Reasoning effort level (default: max)'
+      audit_model:
+        description: 'Pass-2 Cross-Vendor SRE Audit Model ID (default: minimax-m4)'
         required: false
-        default: 'max'
+        default: 'minimax-m4'
+        type: string
+      fallback_model:
+        description: 'Fallback Flagship Model ID (default: deepseek-v4-pro)'
+        required: false
+        default: 'deepseek-v4-pro'
+        type: string
+      effort:
+        description: 'Reasoning effort level (default: xhigh)'
+        required: false
+        default: 'xhigh'
         type: string
       context_window:
         description: 'Context window budget (default: 1m)'
@@ -76,10 +76,10 @@ jobs:
           CODEBUDDY_AUTH_TOKEN: ${{ secrets.CODEBUDDY_AUTH_TOKEN }}
           CODEBUDDY_API_KEY: ${{ secrets.CODEBUDDY_API_KEY }}
           CODEBUDDY_INTERNET_ENVIRONMENT: internal
-          CODEBUDDY_MODEL: ${{ inputs.model || 'kimi-k3.1-pro' }}
-          CODEBUDDY_AUDIT_MODEL: ${{ inputs.audit_model || 'glm-5.4' }}
-          CODEBUDDY_FALLBACK_MODEL: ${{ inputs.fallback_model || 'qwen4-max' }}
-          CODEBUDDY_EFFORT: ${{ inputs.effort || 'max' }}
+          CODEBUDDY_MODEL: ${{ inputs.model || 'qwen4-max' }}
+          CODEBUDDY_AUDIT_MODEL: ${{ inputs.audit_model || 'minimax-m4' }}
+          CODEBUDDY_FALLBACK_MODEL: ${{ inputs.fallback_model || 'deepseek-v4-pro' }}
+          CODEBUDDY_EFFORT: ${{ inputs.effort || 'xhigh' }}
           CODEBUDDY_CONTEXT_WINDOW: ${{ inputs.context_window || '1m' }}
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
