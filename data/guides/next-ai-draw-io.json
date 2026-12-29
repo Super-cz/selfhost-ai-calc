@@ -1,0 +1,197 @@
+{
+  "slug": "next-ai-draw-io",
+  "title": "Next AI Draw.io Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "DayuanJiang/next-ai-draw-io",
+  "repo_url": "https://github.com/DayuanJiang/next-ai-draw-io",
+  "category": "MCP Servers",
+  "updated_at": "2026-12-29",
+  "verified_version": "v0.5.3",
+  "stars_snapshot": 37759,
+  "license": "Apache-2.0",
+  "summary": "Next AI Draw.io is a single-container Next.js 16 app that turns chat prompts into editable draw.io diagrams, with an MCP server for Claude Code, Cursor, Codex and VS Code. It needs no database, cache or GPU: provider API keys stay in the browser, diagrams live in client-side IndexedDB, and the server persists only admin settings to a uid-1001 bind-mounted data directory, which makes the build, not the runtime, the memory-critical phase.",
+  "verdict_150w": "Next AI Draw.io is light at runtime and heavy at build time. The production container is a single Node 24 Next.js 16 standalone process: idle RSS sits near 400 MB, and 2 GB RAM, 2 vCPU and 20 GB disk is the honest floor for a small team. Never build on a 1 GB host: next build plus the bundled draw.io download exceeds 2 GB and the kernel OOM-kills the builder. Build on 4 GB or add swap, then run the 1536 MB-capped container with --max-old-space-size=768 so V8 collects before the cgroup OOM-kills it with exit 137. Self-host when diagrams, prompts or uploaded PDFs are confidential: provider keys stay in the browser, diagram state lives in IndexedDB, and the server persists only data/settings.json. Everyone else should use the hosted demo with their own key. There is no Postgres, Redis or vector store to babysit: the operational surface is one reverse proxy with SSE buffering disabled and one uid-1001 bind mount.",
+  "hardware_profile": {
+    "base_ram_gb": 2.0,
+    "per_10_users_ram_gb": 0.5,
+    "base_vcpu": 2,
+    "base_disk_gb": 20,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 1.5,
+      "database_cache": 0.0,
+      "vector_index": 0.0,
+      "os_headroom": 0.5
+    },
+    "saas_cloud_equivalent_usd_mo": 20.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  next-ai-draw-io:\n    # Upstream publishes no image; build the v0.5.3 checkout (node:24-alpine, 3 stages).\n    build:\n      context: .\n      args:\n        NEXT_PUBLIC_SELFHOSTED: \"true\"\n        # Build-time only; inlined into the client bundle, so a rebuild is mandatory:\n        # NEXT_PUBLIC_BASE_PATH: /nextaidrawio\n        # NEXT_PUBLIC_DRAWIO_BASE_URL: https://drawio.example.com\n        # NEXT_PUBLIC_SHOW_ABOUT_AND_NOTICE: \"false\"\n    image: next-ai-draw-io:0.5.3\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:3000:3000\"\n    env_file: .env\n    environment:\n      NODE_ENV: production\n      NEXT_TELEMETRY_DISABLED: \"1\"\n      PORT: \"3000\"\n      # Must stay 0.0.0.0 or the published port cannot reach server.js.\n      HOSTNAME: \"0.0.0.0\"\n      # 768 MB old space under a 1536m cap: GC runs before the cgroup OOM-kills (exit 137).\n      NODE_OPTIONS: \"--max-old-space-size=768\"\n    volumes:\n      # Admin panel settings (data/settings.json); host dir must be uid:gid 1001:1001.\n      - ./data:/app/data\n    mem_limit: 1536m\n    pids_limit: 256\n    stop_grace_period: 30s\n    cap_drop:\n      - ALL\n    security_opt:\n      - no-new-privileges:true\n    logging:\n      driver: json-file\n      options:\n        max-size: \"10m\"\n        max-file: \"3\"\n    healthcheck:\n      # busybox wget ships in node:24-alpine; GET (not --spider) so 3xx redirects pass.\n      test: [\"CMD-SHELL\", \"wget -q -O /dev/null http://127.0.0.1:3000/ || exit 1\"]\n      interval: 30s\n      timeout: 5s\n      retries: 3\n      start_period: 20s\n",
+    "default_port": 3000,
+    "container_service_name": "next-ai-draw-io",
+    "env_vars": [
+      {
+        "name": "PORT",
+        "default": "3000",
+        "description": "HTTP port the Next.js standalone server listens on inside the container (Dockerfile EXPOSE 3000 and ENV PORT=3000). package.json's npm start script uses 6001 and dev uses 6002, but those scripts are never used by the image, whose CMD is 'exec node server.js'.",
+        "required": true
+      },
+      {
+        "name": "HOSTNAME",
+        "default": "0.0.0.0",
+        "description": "Bind address for server.js. It must stay 0.0.0.0 inside the container or Docker port publishing cannot reach the process. The Dockerfile CMD re-forces this override because some platforms (AWS App Runner) inject their own HOSTNAME; note that overriding it also replaces Docker's default container hostname.",
+        "required": true
+      },
+      {
+        "name": "NODE_ENV",
+        "default": "production",
+        "description": "Already set to production in the runner stage. Never set it to development in compose: the standalone server.js is built for production and dev mode breaks static asset serving and React Server Component caching.",
+        "required": false
+      },
+      {
+        "name": "NODE_OPTIONS",
+        "default": "--max-old-space-size=768",
+        "description": "V8 old-space heap cap. 768 MB keeps peak RSS (heap plus new space, ArrayBuffers, code and native allocations, roughly 1.15 GB) about 380 MB below the 1536m mem_limit, so garbage collection runs before the kernel OOM-kills the process during PDF parsing or concurrent chat streams. It applies to the runtime container only; the builder stage is unaffected.",
+        "required": false
+      },
+      {
+        "name": "NEXT_TELEMETRY_DISABLED",
+        "default": "1",
+        "description": "Disables Next.js telemetry; already set in both the builder and runner stages of the Dockerfile.",
+        "required": false
+      },
+      {
+        "name": "NEXT_PUBLIC_SELFHOSTED",
+        "default": "true",
+        "description": "Build-time arg (Dockerfile ARG NEXT_PUBLIC_SELFHOSTED=\"\"). Set true in self-hosted deployments to hide sponsorship and self-host links plus related text in quota popups. Changing it requires a rebuild, not a restart.",
+        "required": false
+      },
+      {
+        "name": "NEXT_PUBLIC_BASE_PATH",
+        "default": "",
+        "description": "Build-time arg for subdirectory deployment, for example /nextaidrawio. Empty serves the app at root. Inlined into the client bundle during next build, so runtime environment changes have no effect.",
+        "required": false
+      },
+      {
+        "name": "NEXT_PUBLIC_DRAWIO_BASE_URL",
+        "default": "",
+        "description": "Build-time arg pointing the editor iframe at an external draw.io URL. Leave empty to use the copy bundled into public/drawio, which scripts/fetch-drawio.mjs downloads via the prebuild hook during npm run build.",
+        "required": false
+      },
+      {
+        "name": "NEXT_PUBLIC_SHOW_ABOUT_AND_NOTICE",
+        "default": "false",
+        "description": "Build-time arg (Dockerfile ARG NEXT_PUBLIC_SHOW_ABOUT_AND_NOTICE=false) that toggles the About link and Notice icon in the UI. Leave it false unless you fork the project; like every NEXT_PUBLIC_* value it is baked at build time.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "draw.example.com {\n  # Caddy defaults are what this app needs: no request-body cap, so large PDF uploads\n  # stream straight through, and the original Host header is preserved, so Next.js\n  # Server Actions origin checks pass.\n  encode zstd gzip\n  reverse_proxy 127.0.0.1:3000 {\n    # -1 disables response buffering. Without it SSE token streams are held back and\n    # the whole diagram appears in one late burst instead of streaming.\n    flush_interval -1\n  }\n}\n"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Preflight the host and clone the v0.5.3 release",
+      "description": "Confirm 2 GB free RAM for runtime (4 GB or swap for the image build), 20 GB free disk and Docker Compose v2. Clone the exact verified tag rather than main so the build matches this sizing profile, and check that .dockerignore still excludes node_modules and .next, because the builder stage runs COPY . . and a dirty tree inflates the context to gigabytes.",
+      "commands": "free -m && df -h / && docker compose version\ngit clone --depth 1 --branch v0.5.3 https://github.com/DayuanJiang/next-ai-draw-io.git\ncd next-ai-draw-io\ngrep -E 'node_modules|\\.next' .dockerignore"
+    },
+    {
+      "step_title": "2. Create .env and the uid-1001 data directory",
+      "description": "The container runs as nextjs (uid 1001). A root-owned ./data bind mount masks the image's internal chown and makes settings.json writes fail with EACCES, so fix ownership before the first start. Provider API keys are entered in the browser UI, never in .env. On hosts under 4 GB RAM, add 2 GB of swap so next build survives. Keep NODE_OPTIONS at 768 MB: it is the runtime heap cap that keeps the process under the 1536m mem_limit.",
+      "commands": "mkdir -p data && sudo chown -R 1001:1001 data && ls -ln data\ncat > .env <<'EOF'\nPORT=3000\nHOSTNAME=0.0.0.0\nNODE_OPTIONS=--max-old-space-size=768\nNEXT_TELEMETRY_DISABLED=1\nEOF\n# Only if host RAM < 4 GB:\nsudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile"
+    },
+    {
+      "step_title": "3. Build the image and start the hardened stack",
+      "description": "Upstream ships no published image, so compose builds the multi-stage node:24-alpine Dockerfile and tags it next-ai-draw-io:0.5.3. NEXT_PUBLIC_SELFHOSTED=true is passed as a build arg to hide sponsorship and quota messaging. The deps stage installs every devDependency too, including electron, electron-builder, wrangler and Playwright, so expect several minutes and a peak above 2 GB RSS while the runtime container settles near 400 MB. The container is published on 127.0.0.1 only, drops all capabilities, runs with no-new-privileges and rotates json-file logs at 10 MB x 3.",
+      "commands": "docker compose build --progress=plain\ndocker compose up -d\ndocker compose ps\ndocker compose logs -f --tail=50 next-ai-draw-io"
+    },
+    {
+      "step_title": "4. Verify health, streaming and persistence behind Caddy",
+      "description": "The app is published on 127.0.0.1:3000 only. Confirm a 200 from the root path, a healthy container and RSS well under the 1536m cap. Validate the Caddyfile before reloading so a typo cannot take the site down, and keep flush_interval -1 so AI token streams are not buffered; verify in DevTools that the chat request is an eventsource whose response grows incrementally. Finally save one admin setting in the UI, restart, and confirm data/settings.json survived with uid 1001.",
+      "commands": "curl -sI http://127.0.0.1:3000/ | head -n 1\ndocker inspect --format '{{.State.Health.Status}}' \"$(docker compose ps -q next-ai-draw-io)\"\ndocker stats --no-stream\nsudo caddy validate --config /etc/caddy/Caddyfile && sudo caddy reload --config /etc/caddy/Caddyfile\ndocker compose restart next-ai-draw-io\ncurl -sI http://127.0.0.1:3000/ | head -n 1 && ls -ln data/"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory, or the build stage dies with exit 137 during docker compose build",
+      "cause": "The Next.js 16 builder stage (npm run build) needs roughly 2-4 GB while compiling the App Router bundle and downloading draw.io into public/drawio. A 1-2 GB VPS without swap is OOM-killed mid-build. This is a build-time limit only: NODE_OPTIONS in the compose environment section is not passed to the builder stage, so lowering the runtime heap cap does not help here.",
+      "fix_commands": "free -m\nsudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile\ndocker compose build --progress=plain\n# Or build on a >=4 GB machine, then ship the tagged image:\ndocker save next-ai-draw-io:0.5.3 | ssh user@host docker load"
+    },
+    {
+      "error_signature": "Container exited with code 137 (OOMKilled) when uploading a PDF or running several chats",
+      "cause": "unpdf text extraction plus concurrent SSE streams holding full diagram XML strings push the process past the 1536m mem_limit. The kernel kills it before V8 garbage-collects if NODE_OPTIONS is unset or set above the container cap, or if the host itself is out of memory. Note that the compose container name is project-prefixed, so plain 'docker inspect next-ai-draw-io' returns No such object.",
+      "fix_commands": "docker inspect --format '{{.State.OOMKilled}}' \"$(docker compose ps -q next-ai-draw-io)\"\ndmesg -T | grep -i -E 'oom|killed process' | tail -n 10\n# Keep NODE_OPTIONS=--max-old-space-size=768 under mem_limit: 1536m, then:\ndocker compose up -d --force-recreate next-ai-draw-io"
+    },
+    {
+      "error_signature": "EACCES: permission denied, open '/app/data/settings.json'",
+      "cause": "The ./data bind mount is owned by root on the host, while the Dockerfile runs the app as nextjs (uid 1001, group nodejs gid 1001). The image's internal 'chown nextjs:nodejs /app/data' is masked by the mount, so admin panel settings cannot be written. The same error appears if the host directory is created by a later sudo command.",
+      "fix_commands": "docker compose exec next-ai-draw-io id\nls -ln data/\nsudo chown -R 1001:1001 data\ndocker compose restart next-ai-draw-io"
+    },
+    {
+      "error_signature": "curl: (7) Failed to connect to 127.0.0.1 port 6001 after 0 ms: Connection refused",
+      "cause": "package.json's start script uses port 6001 and dev uses 6002, but the Docker standalone image sets PORT=3000, EXPOSE 3000 and runs 'exec node server.js', which reads PORT. Probing 6001 against the container always fails; the published mapping is 127.0.0.1:3000:3000 and nothing is bound on 0.0.0.0, so external scans see a closed port by design.",
+      "fix_commands": "docker compose port next-ai-draw-io 3000\ncurl -sI http://127.0.0.1:3000/ | head -n 1\ndocker compose exec next-ai-draw-io wget -q -O /dev/null http://127.0.0.1:3000/ && echo OK"
+    },
+    {
+      "error_signature": "Blank draw.io iframe, or 404 on /drawio/index.html after deploying under a subpath",
+      "cause": "NEXT_PUBLIC_BASE_PATH and NEXT_PUBLIC_DRAWIO_BASE_URL are build-time ARGs inlined into the client bundle. Setting them in .env at runtime does nothing, and a root-built image served under /nextaidrawio requests assets from the wrong prefix. The same trap applies to NEXT_PUBLIC_SELFHOSTED and NEXT_PUBLIC_SHOW_ABOUT_AND_NOTICE.",
+      "fix_commands": "# Uncomment the build args in docker-compose.yml, then rebuild:\ndocker compose build --no-cache\ndocker compose up -d\ncurl -sI http://127.0.0.1:3000/nextaidrawio/ | head -n 1"
+    },
+    {
+      "error_signature": "failed to solve: failed to copy files: no space left on device, or write /var/lib/docker/...: no space left on device",
+      "cause": "The deps stage runs a full npm install including electron, electron-builder, wrangler and @playwright/test devDependencies, then the builder layer duplicates the tree. On a 20 GB host the build cache plus dangling layers routinely consume most of the disk, and the failure surfaces mid-build rather than at start-up.",
+      "fix_commands": "df -h /var/lib/docker\ndocker system df\ndocker builder prune -af\ndocker image prune -af\ndocker compose build --progress=plain"
+    },
+    {
+      "error_signature": "Chat appears frozen, then the entire diagram appears at once (no token-by-token streaming)",
+      "cause": "The chat transport is Server-Sent Events, and any proxy that buffers responses turns a stream into one late burst. Caddy needs flush_interval -1; nginx buffers by default and also cuts long generations at proxy_read_timeout 60s; Cloudflare minification or script rewriting can break the stream. Compressing event-stream bodies can reintroduce buffering, so test with encode removed if Caddy still holds chunks.",
+      "fix_commands": "sudo caddy validate --config /etc/caddy/Caddyfile && sudo caddy reload --config /etc/caddy/Caddyfile\n# nginx equivalent:\n#   location / { proxy_pass http://127.0.0.1:3000; proxy_http_version 1.1;\n#               proxy_set_header Connection \"\"; proxy_buffering off; proxy_cache off;\n#               proxy_read_timeout 600s; client_max_body_size 100m; }\n# Then confirm in DevTools > Network that the chat request is an eventsource that grows incrementally."
+    },
+    {
+      "error_signature": "413 Request Entity Too Large when uploading a PDF or a screenshot",
+      "cause": "The app extracts text server-side with unpdf, so uploads go through the proxy. Caddy imposes no request-body limit, but nginx defaults client_max_body_size to 1m and some load balancers default lower, which rejects the upload before it ever reaches Node.",
+      "fix_commands": "# nginx: raise the cap in the server or location block, then reload\nsudo sed -i 's/client_max_body_size.*/client_max_body_size 100m;/' /etc/nginx/sites-available/draw.conf\nsudo nginx -t && sudo systemctl reload nginx\ndocker compose logs --tail=20 next-ai-draw-io"
+    },
+    {
+      "error_signature": "Invalid Server Actions request, or a 403 on POST behind the reverse proxy",
+      "cause": "Next.js validates the Origin header against the Host it sees. If the proxy rewrites Host, terminates TLS on a different name than the one users type, or you serve a root-built image under a subpath, the origin check fails and the action is rejected even though GET requests look fine.",
+      "fix_commands": "curl -sI https://draw.example.com/ | grep -i -E 'HTTP|location'\n# Keep the site address equal to the public hostname and do not set header_up Host.\nsudo caddy validate --config /etc/caddy/Caddyfile && sudo caddy reload --config /etc/caddy/Caddyfile\n# If you changed NEXT_PUBLIC_BASE_PATH, rebuild instead of restarting:\ndocker compose build && docker compose up -d"
+    },
+    {
+      "error_signature": "docker compose ps shows (unhealthy) but the app keeps serving and never restarts",
+      "cause": "Docker restarts containers on process exit, not on failed healthchecks, so restart: unless-stopped does nothing for an unhealthy-but-alive container. The healthcheck itself is a busybox wget GET against http://127.0.0.1:3000/, which node:24-alpine provides without extra packages; it fails only if the server stops answering or a 4xx/5xx is returned.",
+      "fix_commands": "docker inspect --format '{{json .State.Health}}' \"$(docker compose ps -q next-ai-draw-io)\"\ndocker compose exec next-ai-draw-io wget -q -O /dev/null http://127.0.0.1:3000/ && echo OK\ndocker compose logs --tail=50 next-ai-draw-io\n# Pair the healthcheck with an external uptime probe or a systemd watchdog if uptime matters."
+    }
+  ],
+  "architecture_notes": "Process topology: one container, one Node 24 process. The runner stage copies .next/standalone, .next/static and public, and the Dockerfile CMD is 'sh -c \"HOSTNAME=0.0.0.0 exec node server.js\"' - the exec makes node PID 1, so SIGTERM from docker compose stop reaches the runtime instead of being swallowed by a shell, and stop_grace_period: 30s lets in-flight SSE streams drain. The draw.io editor is a static bundle under public/drawio that scripts/fetch-drawio.mjs downloads via the prebuild hook during npm run build and that is served same-origin in an iframe; there is no second draw.io container and no CDN dependency. Chat requests hit Next.js 16 App Router route handlers with React 19 that reach 24 providers through Vercel AI SDK v6 and undici, streaming tokens back as Server-Sent Events. Server-side document work - unpdf PDF text extraction, @extractus/article-extractor URL fetching, turndown HTML-to-Markdown, saxes XML parsing of returned mxfile payloads, pako compression and jsonrepair on malformed model output - runs on the same event loop, so it is the real source of latency spikes and heap growth, not the HTTP layer.\n\nMemory model and the cgroup ceiling: idle RSS is roughly 350-550 MB (V8 heap, Next server, provider SDKs, undici pools). Each active generation holds the full diagram XML string, typically 50-300 KB, plus streamed chunks; extracting text from a 20-page PDF can transiently add several hundred MB of ArrayBuffers. The template therefore pins NODE_OPTIONS=--max-old-space-size=768 under mem_limit: 1536m: 768 MB of V8 old space plus roughly 250 MB of new space, ArrayBuffers, code and native allocations peaks near 1.15 GB and leaves about 380 MB of margin, so V8 garbage-collects before the cgroup OOM-kills the process with exit 137. On cgroup v2 hosts mem_limit maps to memory.max and counts anonymous memory plus reclaimable page cache; under Docker Swarm it is ignored and you must use deploy.resources.limits.memory instead. Budget about 0.5 GB per 10 concurrently chatting users and double that for PDF-heavy teams. There is no JVM heap, Gunicorn pool, Postgres shared_buffers or vector index to tune, which is why database_cache and vector_index are honestly zero; app_core in the sizing model is the 1.5 GB container ceiling rather than idle RSS, and os_headroom covers kernel, dockerd, journald and sshd on a 2 GB host, where 2 GB of swap is cheap insurance.\n\nBuild time is the expensive phase: the deps stage runs a full npm install including electron, electron-builder, wrangler and @playwright/test devDependencies (ELECTRON_SKIP_BINARY_DOWNLOAD=1 keeps the Electron binary out), then the builder stage compiles the App Router bundle and downloads draw.io, peaking around 2-4 GB RSS. Build on a 4 GB machine or add swap, and prune the build cache afterwards because 20 GB of disk is enough only if you do. Keep .dockerignore tight: the builder stage runs COPY . ., so a dirty tree ships host node_modules and .next into the context and turns a minutes-long build into a gigabyte-scale one.\n\nPersistence and upgrades: the only server-side state is data/settings.json on the ./data bind mount, owned by uid 1001 (nextjs:nodejs). Diagrams, version history and provider keys live in the browser (IndexedDB via idb, zustand stores), and @aws-sdk/client-dynamodb plus @aws-sdk/credential-providers exist for the hosted demo's quota path - the self-hosted stack defines no database service and needs no AWS credentials. There are no schema migrations to run, so the upgrade risk is settings.json drift: archive ./data before checking out a new tag and rebuilding. Optional observability dependencies (@langfuse/*, @opentelemetry/*) ship in the bundle, but this template configures no collector endpoint.\n\nProxy, streaming and scaling: token streaming is SSE, not WebSockets, so Caddy needs flush_interval -1 or responses are buffered and chats appear frozen until the whole diagram arrives; nginx needs proxy_buffering off, a raised proxy_read_timeout, and client_max_body_size above your largest PDF or uploads fail with 413. Next.js Server Actions validate Origin against Host, so terminate TLS on the real hostname and avoid rewriting Host, otherwise you get a 403 or 'Invalid Server Actions request'. Scaling is simple because the process is stateless: replicas behind Caddy need no sticky sessions, and 4 GB / 4 vCPU covers most teams. Every NEXT_PUBLIC_* value is inlined at build time, so changing SELFHOSTED, BASE_PATH, DRAWIO_BASE_URL or SHOW_ABOUT_AND_NOTICE requires a rebuild, never a restart. Docker does not restart unhealthy containers on its own, so pair the healthcheck with an external probe if uptime matters.",
+  "faqs": [
+    {
+      "question": "Does Next AI Draw.io need PostgreSQL, Redis, or a GPU like Dify does?",
+      "answer": "No. The upstream docker-compose.yml defines exactly one service: a Node 24 Next.js standalone container. There is no database, cache, queue worker or vector store, which is why the sizing model reports database_cache and vector_index as zero. Admin settings persist to data/settings.json on a bind mount and diagrams stay in the browser's IndexedDB. A GPU is only needed if you choose to run a local model through the Ollama provider on a separate host; the app itself is CPU-only and runs on a 2 GB VPS with 2 vCPU."
+    },
+    {
+      "question": "Where are my diagrams and API keys stored, and what do I back up?",
+      "answer": "Provider API keys are entered in the browser settings panel and are never sent to the server for storage. Diagrams and version history live client-side in IndexedDB, so back them up by exporting .drawio, .png or .svg files. The only server-side state is the admin panel's data/settings.json; archive the ./data directory before upgrades and before checking out a new tag. Losing the browser profile loses unexported diagrams, so treat exports as the real backup and ./data as configuration."
+    },
+    {
+      "question": "Can I use OpenRouter or a local Ollama model instead of a big-name API?",
+      "answer": "Yes. Dependencies include @openrouter/ai-sdk-provider, ollama-ai-provider-v2 and @ai-sdk/openai-compatible for any base URL, across 24 providers. With the current OpenRouter snapshot, open-weight models are cheap: qwen/qwen4-35b-a3b blends $0.0525 per 1M tokens, openai/gpt-oss-20b (batch) $0.046, and deepseek/deepseek-v4.1-flash-1214 $0.0262. Assuming 300 diagrams a month at roughly 40k tokens each, that is 12M tokens, or about $0.31 to $0.63 per month - far below the cost of the VPS itself, so privacy, not token spend, is the reason to self-host."
+    },
+    {
+      "question": "Why does the build need 4 GB when the runtime fits in 2 GB?",
+      "answer": "The multi-stage Dockerfile runs a full npm install (electron, electron-builder, wrangler and Playwright included) and next build in a builder stage that compiles the App Router bundle, downloads draw.io into public/drawio, and peaks around 2-4 GB RSS. The runner stage copies only .next/standalone, .next/static and public, so runtime idle RSS drops to roughly 400 MB. NODE_OPTIONS in the compose environment section does not apply to the builder stage, so build on a larger machine or add swap, then run the 1536m-capped container with --max-old-space-size=768 on the small VPS."
+    },
+    {
+      "question": "How do I deploy under a subpath and hide the sponsorship or quota popups?",
+      "answer": "All of these are build-time ARGs in the Dockerfile: set NEXT_PUBLIC_BASE_PATH=/nextaidrawio for subdirectory deployment, NEXT_PUBLIC_SELFHOSTED=true to hide sponsorship and self-host links in quota notifications, and leave NEXT_PUBLIC_SHOW_ABOUT_AND_NOTICE at false unless you fork the UI. Because NEXT_PUBLIC_* values are inlined into the client bundle during next build, you must run docker compose build again after changing them; editing .env and restarting has no effect."
+    },
+    {
+      "question": "How do I upgrade to a new tag, and is there a migration to run?",
+      "answer": "There is no database and therefore no schema migration. Upgrade by archiving ./data, checking out the new tag, running docker compose build (mandatory, because NEXT_PUBLIC_* values and the draw.io bundle are baked at build time), then docker compose up -d. Bump the image tag alongside the checkout so the running image and the source stay in sync, and roll back by rebuilding the previous tag rather than restarting, since a restart alone cannot change what is inlined in the client bundle."
+    }
+  ]
+}
