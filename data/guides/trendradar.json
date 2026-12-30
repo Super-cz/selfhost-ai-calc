@@ -1,0 +1,205 @@
+{
+  "slug": "trendradar",
+  "title": "TrendRadar Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "sansan0/TrendRadar",
+  "repo_url": "https://github.com/sansan0/TrendRadar",
+  "category": "MCP Servers",
+  "updated_at": "2026-12-30",
+  "verified_version": "v6.13.0",
+  "stars_snapshot": 64977,
+  "license": "GPL-3.0",
+  "summary": "TrendRadar is a Python 3.12 trend and public-opinion monitor that aggregates multi-platform hot lists, RSS feeds, and scheduled web search into keyword-filtered briefings pushed to nine notification channels. It ships as two containers, a supercronic-scheduled collector with a static report web server and a fastmcp streamable-HTTP MCP server, with file-based persistence and optional S3 sync, requiring no database or GPU.",
+  "verdict_150w": "TrendRadar is a scheduled batch collector, not a database-backed service: no Postgres, Redis, or vector index exists in the image, so the entire RAM budget is Python interpreters. The honest floor is 2 GB. On a 1 GB VPS the collector is OOM-killed mid-cycle, because importing litellm 1.114.1 costs 150-250 MB before a single feed is fetched, and feedparser across dozens of RSS sources plus AI payload assembly peaks at 500-600 MB while the fastmcp sidecar holds another 150-250 MB. A 2 GB / 2 vCPU box at $4-6/month runs both containers under 800m and 320m caps with 0.9 GB left for the kernel. Self-host for the streamable-HTTP MCP endpoint on port 3333, your own AI keys, or file-level ownership of output/; use the free GitHub Actions fork if push-only alerts suffice. Keep CRON_SCHEDULE at */30 or slower, and never publish 3333 with an empty MCP_HTTP_TOKEN.",
+  "hardware_profile": {
+    "base_ram_gb": 2.0,
+    "per_10_users_ram_gb": 0.25,
+    "base_vcpu": 2,
+    "base_disk_gb": 20,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 1.1,
+      "database_cache": 0.0,
+      "vector_index": 0.0,
+      "os_headroom": 0.9
+    },
+    "saas_cloud_equivalent_usd_mo": 10.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  trendradar:\n    image: wantcat/trendradar:latest\n    container_name: trendradar\n    restart: unless-stopped\n    ports:\n      - \"127.0.0.1:${WEBSERVER_PORT:-8080}:${WEBSERVER_PORT:-8080}\"\n    volumes:\n      - ./config:/app/config:ro\n      - ./output:/app/output\n    environment:\n      - TZ=${TZ:-Asia/Shanghai}\n      - WEBSERVER_PORT=${WEBSERVER_PORT:-8080}\n      - RUN_MODE=${RUN_MODE:-cron}\n      - CRON_SCHEDULE=${CRON_SCHEDULE:-*/30 * * * *}\n      - IMMEDIATE_RUN=${IMMEDIATE_RUN:-true}\n      - AI_ANALYSIS_ENABLED=${AI_ANALYSIS_ENABLED:-}\n      - AI_API_KEY=${AI_API_KEY:-}\n      - AI_MODEL=${AI_MODEL:-}\n      - AI_API_BASE=${AI_API_BASE:-}\n      - FEISHU_WEBHOOK_URL=${FEISHU_WEBHOOK_URL:-}\n      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}\n      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}\n      - DINGTALK_WEBHOOK_URL=${DINGTALK_WEBHOOK_URL:-}\n      - WEWORK_WEBHOOK_URL=${WEWORK_WEBHOOK_URL:-}\n      - WEWORK_MSG_TYPE=${WEWORK_MSG_TYPE:-}\n      - EMAIL_FROM=${EMAIL_FROM:-}\n      - EMAIL_PASSWORD=${EMAIL_PASSWORD:-}\n      - EMAIL_TO=${EMAIL_TO:-}\n      - EMAIL_SMTP_SERVER=${EMAIL_SMTP_SERVER:-}\n      - EMAIL_SMTP_PORT=${EMAIL_SMTP_PORT:-}\n      - EMAIL_SMTP_USERNAME=${EMAIL_SMTP_USERNAME:-}\n      - EMAIL_REPLY_TO=${EMAIL_REPLY_TO:-}\n      - NTFY_SERVER_URL=${NTFY_SERVER_URL:-https://ntfy.sh}\n      - NTFY_TOPIC=${NTFY_TOPIC:-}\n      - NTFY_TOKEN=${NTFY_TOKEN:-}\n      - BARK_URL=${BARK_URL:-}\n      - SLACK_WEBHOOK_URL=${SLACK_WEBHOOK_URL:-}\n      - GENERIC_WEBHOOK_URL=${GENERIC_WEBHOOK_URL:-}\n      - GENERIC_WEBHOOK_TEMPLATE=${GENERIC_WEBHOOK_TEMPLATE:-}\n      - S3_ENDPOINT_URL=${S3_ENDPOINT_URL:-}\n      - S3_BUCKET_NAME=${S3_BUCKET_NAME:-}\n      - S3_ACCESS_KEY_ID=${S3_ACCESS_KEY_ID:-}\n      - S3_SECRET_ACCESS_KEY=${S3_SECRET_ACCESS_KEY:-}\n      - S3_REGION=${S3_REGION:-}\n    security_opt:\n      - no-new-privileges:true\n    # 800m + 320m = 1120m, which is exactly hardware_profile.memory_breakdown_gb.app_core (1.1 GB)\n    # and leaves ~0.9 GB of os_headroom on a 2 GB host. Do not raise without raising base_ram_gb.\n    mem_limit: 800m\n    pids_limit: 256\n    stop_grace_period: 60s\n    healthcheck:\n      # curl is deleted from the image (apt-get remove -y curl), so the probe must use python.\n      test: [\"CMD-SHELL\", \"python -c \\\"import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:'+os.environ.get('WEBSERVER_PORT','8080')+'/', timeout=5)\\\"\"]\n      interval: 60s\n      timeout: 10s\n      retries: 3\n      start_period: 90s\n\n  trendradar-mcp:\n    image: wantcat/trendradar-mcp:latest\n    container_name: trendradar-mcp\n    restart: unless-stopped\n    ports:\n      # Host port is variable; the container port is hard-pinned to 3333 by ENV MCP_PORT in docker/Dockerfile.mcp.\n      - \"${MCP_HOST:-127.0.0.1}:${MCP_PORT:-3333}:3333\"\n    volumes:\n      - ./config:/app/config:ro\n      - ./output:/app/output\n    environment:\n      - TZ=${TZ:-Asia/Shanghai}\n      - MCP_HTTP_TOKEN=${MCP_HTTP_TOKEN:-}\n    security_opt:\n      - no-new-privileges:true\n    mem_limit: 320m\n    pids_limit: 128\n    stop_grace_period: 30s\n    healthcheck:\n      test: [\"CMD-SHELL\", \"python -c \\\"import socket; socket.create_connection(('127.0.0.1',3333),timeout=5).close()\\\"\"]\n      interval: 60s\n      timeout: 10s\n      retries: 3\n      start_period: 30s",
+    "default_port": 8080,
+    "container_service_name": "trendradar",
+    "env_vars": [
+      {
+        "name": "WEBSERVER_PORT",
+        "default": "8080",
+        "description": "Port for the static HTML report server, auto-started in cron mode and published as 127.0.0.1:${WEBSERVER_PORT}. The container listens on the same value, so host and container port always move together. Change it only to avoid a host port conflict.",
+        "required": true
+      },
+      {
+        "name": "CRON_SCHEDULE",
+        "default": "*/30 * * * *",
+        "description": "supercronic expression controlling collection frequency. Keep 30 minutes or slower: hot-list sources refresh slowly and the shared newsnow API is a courtesy dependency whose operator explicitly asks deployers to limit push frequency.",
+        "required": true
+      },
+      {
+        "name": "RUN_MODE",
+        "default": "cron",
+        "description": "cron keeps supercronic and the report web server resident; once executes a single collection and exits, which disables both the report UI and the HTTP healthcheck and makes restart: unless-stopped pointless.",
+        "required": true
+      },
+      {
+        "name": "IMMEDIATE_RUN",
+        "default": "true",
+        "description": "Runs one collection at container start so output/ is populated before the first cron tick. Leave true for the first boot, then set false to avoid an extra upstream fetch on every restart or image upgrade.",
+        "required": false
+      },
+      {
+        "name": "TZ",
+        "default": "Asia/Shanghai",
+        "description": "Container timezone used by supercronic to evaluate CRON_SCHEDULE. Upstream hardcodes Asia/Shanghai in docker-compose.yml; this template parameterises it. Set your own zone (e.g. Etc/UTC) or pushes fire at shifted local times.",
+        "required": false
+      },
+      {
+        "name": "AI_ANALYSIS_ENABLED",
+        "default": "",
+        "description": "Set true to enable LiteLLM-backed AI filtering, analysis briefs, and translation. Empty or false disables all AI calls, skips the litellm import path, and cuts the collector's peak RSS by roughly 150-250 MB.",
+        "required": false
+      },
+      {
+        "name": "AI_API_KEY",
+        "default": "",
+        "description": "API key for the AI provider, required whenever AI_ANALYSIS_ENABLED=true. Shared by ai_analysis and ai_translation; keep it only in .env with mode 600 and never bake it into an image or commit it.",
+        "required": false
+      },
+      {
+        "name": "AI_MODEL",
+        "default": "",
+        "description": "LiteLLM-format provider/model identifier, e.g. deepseek/deepseek-chat, openai/gpt-4o, or an OpenRouter model paired with AI_API_BASE=https://openrouter.ai/api/v1. An unset value with AI_ANALYSIS_ENABLED=true fails the run at the first AI call.",
+        "required": false
+      },
+      {
+        "name": "MCP_HTTP_TOKEN",
+        "default": "",
+        "description": "Bearer token for the MCP HTTP endpoint on container port 3333. Empty disables authentication, which is acceptable only while the port stays on 127.0.0.1; generate openssl rand -hex 32 before any reverse-proxy exposure.",
+        "required": false
+      },
+      {
+        "name": "MCP_PORT",
+        "default": "3333",
+        "description": "Host-side port for the MCP service only. The container always listens on 3333 (ENV MCP_PORT in docker/Dockerfile.mcp), so this value changes the published port and the Caddy upstream, never the in-container bind.",
+        "required": false
+      },
+      {
+        "name": "MCP_HOST",
+        "default": "127.0.0.1",
+        "description": "Host bind address for the MCP port. Keep 127.0.0.1 so only a same-host Caddy/nginx can reach the endpoint; setting 0.0.0.0 exposes an unauthenticated corpus to the internet when MCP_HTTP_TOKEN is empty.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "# Report UI: static HTML/JSON briefings written by each cron cycle into ./output\nradar.example.com {\n  encode zstd gzip\n  reverse_proxy 127.0.0.1:8080\n}\n\n# MCP streamable-HTTP endpoint. Container port is fixed at 3333; only the host port is variable.\nmcp.example.com {\n  reverse_proxy 127.0.0.1:3333 {\n    # Streamable-HTTP replies are SSE; -1 disables response buffering so events flush immediately.\n    flush_interval -1\n    header_up Host {host}\n    header_up X-Forwarded-Proto {scheme}\n  }\n  # Browser-hosted MCP clients need an explicit Origin allowlist; the server does not emit\n  # permissive CORS headers by default, and Mcp-Session-Id must be readable by the client.\n  header {\n    Access-Control-Allow-Origin \"https://claude.ai\"\n    Access-Control-Allow-Headers \"Authorization, Content-Type, Accept, Mcp-Session-Id\"\n    Access-Control-Expose-Headers \"Mcp-Session-Id\"\n  }\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Preflight the host and stage v6.13.0 config",
+      "description": "Require at least 2 GB RAM, 20 GB free disk, and an amd64 or arm64 host with Docker Engine and the compose plugin (docker/Dockerfile pins supercronic v0.2.39 for exactly those two arches). Both images set CONFIG_PATH=/app/config/config.yaml and FREQUENCY_WORDS_PATH=/app/config/frequency_words.txt, and the config mount is read-only, so the release config directory must already be populated on the host before first boot.",
+      "commands": "free -m && df -h / && uname -m\ndocker version --format '{{.Server.Version}}' && docker compose version\nmkdir -p ~/stacks/trendradar && cd ~/stacks/trendradar\ngit clone --depth 1 --branch v6.13.0 https://github.com/sansan0/TrendRadar upstream\ncp -r upstream/config ./config\nmkdir -p output\nls -l config/config.yaml config/frequency_words.txt"
+    },
+    {
+      "step_title": "2. Write .env with a generated MCP token",
+      "description": "Generate a random bearer token for the MCP endpoint, align TZ with your audience, and leave AI settings empty until you have a provider key. Keep MCP_HOST on 127.0.0.1 so only a same-host proxy can reach port 3333. Add notification variables (TELEGRAM_BOT_TOKEN, FEISHU_WEBHOOK_URL, NTFY_TOPIC, etc.) as needed, then save the hardened compose template from this guide as compose.yaml in the same directory.",
+      "commands": "cd ~/stacks/trendradar\ncat > .env <<EOF\nTZ=Etc/UTC\nWEBSERVER_PORT=8080\nRUN_MODE=cron\nCRON_SCHEDULE=*/30 * * * *\nIMMEDIATE_RUN=true\nMCP_HOST=127.0.0.1\nMCP_PORT=3333\nMCP_HTTP_TOKEN=$(openssl rand -hex 32)\nAI_ANALYSIS_ENABLED=false\nAI_API_KEY=\nAI_MODEL=\nAI_API_BASE=\nEOF\nchmod 600 .env\ngrep -c . .env && grep -E '^(WEBSERVER_PORT|MCP_PORT|MCP_HOST)=' .env"
+    },
+    {
+      "step_title": "3. Pull images, pin digests, and start the stack",
+      "description": "Upstream publishes wantcat/trendradar and wantcat/trendradar-mcp from docker/docker-compose.yml; docker/docker-compose-build.yml builds the same two services with context .. and dockerfiles docker/Dockerfile and docker/Dockerfile.mcp. Both ship a :latest tag only, so record the pulled digests and pin them in compose.yaml for deterministic rollback while the verified source release stays v6.13.0. IMMEDIATE_RUN=true triggers one collection at boot so you can verify output without waiting for the first cron tick.",
+      "commands": "cd ~/stacks/trendradar\ndocker compose pull\ndocker image inspect --format '{{.RepoDigests}}' wantcat/trendradar:latest wantcat/trendradar-mcp:latest | tee image-digests.txt\ndocker compose up -d\ndocker compose ps\ndocker compose logs -f trendradar --tail=50"
+    },
+    {
+      "step_title": "4. Verify report server, MCP handshake, and cgroup headroom",
+      "description": "Confirm both containers are healthy, the report index renders, and the MCP server answers a real JSON-RPC initialize with your bearer token. The healthchecks use python, not curl, because docker/Dockerfile removes curl after installing supercronic. Expect collector RSS under 600 MB during a run and the MCP sidecar near 150-250 MB; with mem_limit 800m and 320m neither container should sit within 20% of its cap.",
+      "commands": "cd ~/stacks/trendradar\ndocker compose ps\ncurl -fsS http://127.0.0.1:8080/ | head -n 5\nTOKEN=$(grep ^MCP_HTTP_TOKEN .env | cut -d= -f2)\ncurl -sS --max-time 10 -X POST http://127.0.0.1:3333/mcp -H \"Authorization: Bearer $TOKEN\" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"probe\",\"version\":\"1.0\"}}}'\ndocker stats --no-stream\ndocker inspect trendradar trendradar-mcp --format '{{.Name}} oom={{.State.OOMKilled}} mem={{.HostConfig.Memory}}'\nls -lh output/"
+    },
+    {
+      "step_title": "5. Terminate TLS at Caddy and back up state",
+      "description": "Apply the two-vhost Caddyfile above: radar.example.com serves reports from 127.0.0.1:8080, mcp.example.com proxies 127.0.0.1:3333 with flush_interval -1 so streamable-HTTP SSE events are not buffered, plus an explicit Origin allowlist for browser clients. Persistence is entirely file-based, so a tar of config/, output/, and .env is a complete backup; optionally set S3_* variables to mirror reports to R2/OSS/COS/S3.",
+      "commands": "sudo cp Caddyfile /etc/caddy/Caddyfile && sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy\ncd ~/stacks/trendradar\ntar -czf trendradar-backup-$(date +%F).tar.gz config output .env image-digests.txt\nls -lh trendradar-backup-*.tar.gz"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "Container trendradar exited with code 137 (OOMKilled)",
+      "cause": "With mem_limit 800m the collector is cgroup-OOM-killed, not host-killed: importing litellm 1.114.1 costs 150-250 MB before a single feed is fetched, and feedparser across dozens of RSS sources plus AI payload assembly peaks at 500-600 MB. On a 1 GB host the kernel OOM killer instead reaps whichever of the two containers is fattest, usually mid-cycle with AI enabled.",
+      "fix_commands": "free -m\nsudo dmesg -T | grep -i -E 'oom|killed process' | tail -n 10\ndocker inspect trendradar --format '{{.State.OOMKilled}} {{.State.ExitCode}} {{.HostConfig.Memory}}'\n# Confirm the cgroup limit is what killed it, then either disable AI or move to a 2 GB host:\nsed -i 's/^AI_ANALYSIS_ENABLED=.*/AI_ANALYSIS_ENABLED=false/' .env\ngrep ^AI_ANALYSIS_ENABLED .env\ndocker compose up -d --force-recreate trendradar"
+    },
+    {
+      "error_signature": "FileNotFoundError: [Errno 2] No such file or directory: '/app/config/config.yaml'",
+      "cause": "The ./config bind mount is empty or mis-pathed. Both images bake CONFIG_PATH=/app/config/config.yaml and FREQUENCY_WORDS_PATH=/app/config/frequency_words.txt, and the mount is read-only (:ro), so the container cannot create the files itself; both services crash-loop at startup until the host directory is populated.",
+      "fix_commands": "ls -l config/config.yaml config/frequency_words.txt\ncp -r upstream/config/. config/\ndocker compose restart trendradar trendradar-mcp\ndocker compose logs --tail=30 trendradar"
+    },
+    {
+      "error_signature": "PermissionError: [Errno 13] Permission denied: '/app/output/2026-12-30/...'",
+      "cause": "Neither Dockerfile declares a USER, so both containers run as uid 0 and every report they write into the bind-mounted ./output is owned by root on the host. A non-root host user (or a rootless Docker daemon, or an NFS/SMB share with root_squash) then cannot read, prune, or tar the corpus, and output/ fills the disk silently.",
+      "fix_commands": "ls -ln output | head\nstat -c '%u:%g %n' output\nsudo chown -R \"$(id -u):$(id -g)\" output\nsudo find output -type f -mtime +30 -delete\ndf -h /\ndocker compose exec trendradar sh -c 'id; ls -ld /app/output'"
+    },
+    {
+      "error_signature": "401 Unauthorized from the MCP endpoint (/mcp)",
+      "cause": "MCP_HTTP_TOKEN is set in the container but the client omits the Authorization: Bearer header, or the token was rotated in .env without recreating trendradar-mcp (docker compose restart does not re-read the environment).",
+      "fix_commands": "grep ^MCP_HTTP_TOKEN .env\nTOKEN=$(grep ^MCP_HTTP_TOKEN .env | cut -d= -f2)\ncurl -sS --max-time 10 -o /dev/null -w '%{http_code}\\n' -X POST http://127.0.0.1:3333/mcp -H \"Authorization: Bearer $TOKEN\" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"probe\",\"version\":\"1.0\"}}}'\ndocker compose up -d --force-recreate trendradar-mcp"
+    },
+    {
+      "error_signature": "Scheduled pushes arrive hours off from the expected local time",
+      "cause": "Upstream hardcodes TZ=Asia/Shanghai in docker/docker-compose.yml. supercronic evaluates CRON_SCHEDULE inside the container timezone, not the host's, so a UTC host still fires on Beijing time unless TZ is overridden in the environment block.",
+      "fix_commands": "docker compose exec trendradar date\ndocker compose exec trendradar-mcp date\n# Set TZ=Etc/UTC (or your zone) in .env, then recreate both containers:\nsed -i 's|^TZ=.*|TZ=Etc/UTC|' .env\ngrep ^TZ .env\ndocker compose up -d --force-recreate trendradar trendradar-mcp"
+    },
+    {
+      "error_signature": "MCP client stalls on initialize behind the reverse proxy (SSE stream never delivers events)",
+      "cause": "The proxy buffers streamable-HTTP SSE responses, or the MCP port is bound to 127.0.0.1 while the proxy runs on a different host. The container command is python -m mcp_server.server --transport http --host 0.0.0.0 --port ${MCP_PORT}, so the fix is on the proxy: Caddy needs flush_interval -1 on the 3333 upstream. No WebSocket upgrade is required for --transport http; if you switch to a ws transport, Caddy forwards Upgrade/Connection automatically but nginx needs proxy_http_version 1.1 plus explicit Upgrade headers.",
+      "fix_commands": "# Ensure the mcp vhost contains: reverse_proxy 127.0.0.1:3333 { flush_interval -1 }\nsudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy\nTOKEN=$(grep ^MCP_HTTP_TOKEN .env | cut -d= -f2)\ncurl -sS -N --max-time 10 -X POST https://mcp.example.com/mcp -H \"Authorization: Bearer $TOKEN\" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"probe\",\"version\":\"1.0\"}}}'"
+    },
+    {
+      "error_signature": "Browser MCP client fails with a CORS error or 'Origin not allowed'",
+      "cause": "The streamable-HTTP server does not emit permissive CORS headers, and browser clients also need to read the Mcp-Session-Id response header to keep the session alive. Without an explicit allowlist the preflight is rejected even though the bearer token is valid, which looks identical to a 401 in most clients.",
+      "fix_commands": "curl -sS -i -X OPTIONS https://mcp.example.com/mcp -H 'Origin: https://claude.ai' -H 'Access-Control-Request-Method: POST' | head -n 20\n# Add the header block from the Caddyfile above (Access-Control-Allow-Origin / -Headers / -Expose-Headers), then:\nsudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy"
+    },
+    {
+      "error_signature": "requests.exceptions.HTTPError: 429 Client Error: Too Many Requests",
+      "cause": "CRON_SCHEDULE was tightened below 30 minutes, or many instances share one egress IP, exhausting the goodwill rate budget of the shared newsnow aggregator that supplies multi-platform hot lists. The upstream README asks deployers to control push frequency explicitly.",
+      "fix_commands": "docker compose logs --tail=100 trendradar | grep -i -E '429|error'\nsed -i 's|^CRON_SCHEDULE=.*|CRON_SCHEDULE=*/30 * * * *|' .env\ngrep ^CRON_SCHEDULE .env\ndocker compose up -d --force-recreate trendradar"
+    },
+    {
+      "error_signature": "yaml.scanner.ScannerError or KeyError on a config key after an image upgrade",
+      "cause": "There are no database migrations to run, so the only upgrade hazard is config schema drift: a :latest image can expect config.yaml keys that your pinned v6.13.0 config/ directory does not define, or reject a frequency_words.txt format that changed between releases. Because config/ is mounted read-only, the container cannot self-heal and fails on the first cron tick.",
+      "fix_commands": "docker compose logs --tail=40 trendradar\ncp config/config.yaml config/config.yaml.bak\ndiff -u config/config.yaml upstream/config/config.yaml | head -n 40\ndiff -u config/frequency_words.txt upstream/config/frequency_words.txt | head -n 20\n# Either restore the matching tag or merge the new keys, then:\ndocker compose up -d --force-recreate trendradar"
+    }
+  ],
+  "architecture_notes": "TrendRadar's process topology is deliberately flat. The main container runs supercronic v0.2.39 as PID 1 behind docker/entrypoint.sh: each CRON_SCHEDULE tick spawns a short-lived Python 3.12 collector that pulls multi-platform hot lists from the shared newsnow API, parses RSS via feedparser 6.0.12, applies keyword and frequency-word filtering from config/, optionally calls a LiteLLM-format endpoint (litellm 1.114.1) for AI filtering, translation, and analysis briefs, then renders static HTML/JSON reports into /app/output and fans out notifications to Feishu, Telegram, DingTalk, WeWork, email, ntfy, Bark, Slack, or generic webhooks. In cron mode a lightweight Python HTTP server stays resident on WEBSERVER_PORT (8080) serving those reports; between ticks the container idles near 40-80 MB RSS. The main Dockerfile declares no EXPOSE, so the compose port mapping is the only thing that publishes 8080.\n\nThe second container is the MCP server: fastmcp 4.2.10 on Starlette 1.10.0 with streamable-HTTP transport, launched as python -m mcp_server.server --transport http --host 0.0.0.0 --port ${MCP_PORT}. The container port is pinned to 3333 by ENV MCP_PORT and EXPOSE 3333; only the host side is variable. It reads the same output/ corpus and exposes it as tools for natural-language querying, holding roughly 150-250 MB RSS and growing modestly with concurrent sessions. No WebSocket upgrade is needed for the default http transport, but the SSE response stream requires flush_interval -1 on any reverse proxy in front of it, and browser clients need an explicit CORS allowlist plus Access-Control-Expose-Headers: Mcp-Session-Id.\n\nMemory spikes are batch-shaped, not request-shaped. Importing litellm alone costs 150-250 MB; parsing dozens of feeds and assembling AI payloads pushes the collector to 500-600 MB peaks. On 1 GB hosts that is where the OOM killer strikes, typically mid-run with AI enabled. The template therefore caps the two services at 800m and 320m, which sums to 1120m and matches hardware_profile.memory_breakdown_gb.app_core of 1.1 GB, leaving about 0.9 GB of os_headroom on a 2 GB host. Under cgroup v2 those caps turn a host-wide kernel OOM into a deterministic, inspectable per-container OOMKilled=true, which is the behaviour you want in production. There is no Postgres shared_buffers, Redis dataset, or Qdrant index to budget: database_cache and vector_index are legitimately 0.0 because persistence is entirely file-based, with config/ mounted read-only, output/ read-write, and optional boto3-backed S3 sync mirroring reports offsite. Runs are idempotent file writes, so a killed run loses at most one cycle and never corrupts prior state; stop_grace_period 60s lets an in-flight cycle finish instead of being SIGKILLed mid-write.\n\nTwo operational details bite people repeatedly. First, neither Dockerfile declares a USER, so both containers run as root and every file written into the bind-mounted output/ is root-owned on the host; a non-root operator or a rootless daemon then hits PermissionError on prune and backup. Second, curl is deliberately removed from the main image after supercronic is installed, so healthchecks and probes must use python, not curl or wget. The read-only config mount also means there is no migration path: an upgraded :latest image that expects new config.yaml keys fails on the first tick until you diff against the matching tag's config directory.\n\nScaling bottlenecks are upstream, not local: the shared newsnow API and feed origins bound useful collection frequency, and the single-process collector serialises each cycle. Extra report viewers or MCP clients cost tens of MB each, which is why the per-10-user RAM increment stays near 0.25 GB. Vertical scaling beyond 2 GB buys spike headroom and longer output retention, not throughput; disk growth is the slow accumulation of HTML reports at roughly 1-3 GB per month under a 30-minute schedule, so a retention cron on output/ is the real long-term capacity control.",
+  "faqs": [
+    {
+      "question": "Does TrendRadar need PostgreSQL, Redis, or a GPU?",
+      "answer": "No. State is flat files under config/ and output/, filtering is keyword-based rather than embedding-based, and AI calls go to external LiteLLM-format APIs. A GPU only matters if you point AI_API_BASE at a co-located Ollama or vLLM server; a 7B Q4 model then needs about 6 GB VRAM. The stack also builds for arm64, so a 2 GB+ Raspberry Pi 4/5 on a 64-bit OS is viable."
+    },
+    {
+      "question": "What does AI analysis cost per month at OpenRouter prices?",
+      "answer": "Very little. A 30-minute schedule is 48 runs/day; at roughly 15k tokens per run for filtering plus analysis that is about 22M tokens/month. At the snapshot blended price of $0.025 per 1M tokens (Llama 3.1 8B) that is about $0.55/month, or about $1.20 at qwen3.7-flash's $0.055 blended rate. Hosting dominates: a managed-equivalent budget is about $10/month, a $6 VM plus $1-4 of inference."
+    },
+    {
+      "question": "How do I connect Claude Desktop or Cherry Studio to the MCP server?",
+      "answer": "Configure a streamable-HTTP MCP server pointing at https://mcp.example.com/mcp with the header Authorization: Bearer <MCP_HTTP_TOKEN>. The repo ships README-Cherry-Studio.md and dedicated MCP FAQ documents for client-specific setup. Never expose port 3333 through a proxy with an empty token: the endpoint would serve your whole collected corpus without authentication."
+    },
+    {
+      "question": "How do I back up or migrate a TrendRadar instance?",
+      "answer": "Stop nothing and tar the state: config/, output/, and .env contain everything, since there is no database to dump. Restore the archive on the new host, keep the same directory layout, and run docker compose up -d. For offsite durability set the S3_ENDPOINT_URL, S3_BUCKET_NAME, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, and S3_REGION variables to mirror reports to any S3-compatible store such as R2, OSS, or COS."
+    },
+    {
+      "question": "Can I collect every 5 minutes, and why do upstream images use the latest tag?",
+      "answer": "supercronic will fire any valid cron expression, but do not go below 30 minutes: hot lists refresh slowly and the shared newsnow API is a courtesy dependency whose operator asks deployers to limit frequency. Upstream compose references wantcat/trendradar:latest and wantcat/trendradar-mcp:latest; for production, pull once, record the image digests, and pin those digests in compose.yaml so rollbacks are deterministic while the verified release remains v6.13.0."
+    }
+  ]
+}
