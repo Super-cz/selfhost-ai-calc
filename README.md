@@ -7,7 +7,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 
 ---
 
-## Verified Self-Hosting Sizing Matrix (31 Tools)
+## Verified Self-Hosting Sizing Matrix (32 Tools)
 
 | Tool Calculator | Category | Min RAM | Base CPU | GPU Needed | Cheapest Matched Host | Interactive Tool |
 | :--- | :--- | ---: | ---: | :--- | :--- | :--- |
@@ -19,6 +19,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 | [`worldmonitor`](https://super-cz.github.io/selfhost-ai-calc/tools/worldmonitor/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/worldmonitor/) |
 | [`crawl4ai`](https://super-cz.github.io/selfhost-ai-calc/tools/crawl4ai/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/crawl4ai/) |
 | [`litellm`](https://super-cz.github.io/selfhost-ai-calc/tools/litellm/) | AI Gateway | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/litellm/) |
+| [`trendradar`](https://super-cz.github.io/selfhost-ai-calc/tools/trendradar/) | MCP Servers | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/trendradar/) |
 | [`nanobot`](https://super-cz.github.io/selfhost-ai-calc/tools/nanobot/) | AI Agents | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/nanobot/) |
 | [`tooljet`](https://super-cz.github.io/selfhost-ai-calc/tools/tooljet/) | Workflow Automation | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/tooljet/) |
 | [`next-ai-draw-io`](https://super-cz.github.io/selfhost-ai-calc/tools/next-ai-draw-io/) | MCP Servers | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/next-ai-draw-io/) |
