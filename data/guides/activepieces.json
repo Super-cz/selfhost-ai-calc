@@ -1,0 +1,219 @@
+{
+  "slug": "activepieces",
+  "title": "Activepieces Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "activepieces/activepieces",
+  "repo_url": "https://github.com/activepieces/activepieces",
+  "category": "MCP Servers",
+  "updated_at": "2026-12-31",
+  "verified_version": "0.95.0",
+  "stars_snapshot": 26402,
+  "license": "MIT (Community Edition); enterprise features under Commercial License",
+  "summary": "Activepieces is a TypeScript workflow-automation platform whose community piece catalog (advertised upstream as ~400 MCP servers for AI agents) is exposed to Claude Desktop, Cursor and Windsurf as MCP tools, shipped as one Node 24.22.1 image that plays two roles via AP_CONTAINER_TYPE. Production self-hosting pairs APP and WORKER with pgvector/pgvector:0.8.0-pg14 and redis:7.0.7, and must be sized around sandboxed engine child processes rather than the idle API.",
+  "verdict_150w": "Activepieces is lighter than Dify but it is not a 2 GB appliance. One Node 24 image runs two roles: APP (Fastify API, builder UI, socket.io on container port 80) and WORKER, which polls a BullMQ queue in Redis 7 and runs exactly one flow per replica behind a 0.5 CPU / 1 GB cap. Each code step forks an engine child spawning isolated-vm isolates or Deno 2.9.3, so memory is execution-driven: on a 2 GB VPS the first sandbox dies with exit 137. The honest floor is 4 GB RAM / 2 vCPU with two worker replicas; upstream's five replicas plus chat-agent jobs belong on 8 GB / 4 vCPU. Self-host for data residency, unmetered task volume, or MCP access to the piece catalog; a $12-24/mo 4 GB VPS undercuts Zapier Starter ($29.99/mo) past its task cap. Store AP_ENCRYPTION_KEY with the database dump, pin APP and WORKER to one tag, and never shorten the 705 s drain window.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 0.5,
+    "base_vcpu": 2,
+    "base_disk_gb": 25,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 2.0,
+      "database_cache": 0.8,
+      "vector_index": 0.2,
+      "os_headroom": 1.0
+    },
+    "saas_cloud_equivalent_usd_mo": 29.99
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  app:\n    image: ghcr.io/activepieces/activepieces:0.95.0\n    container_name: activepieces-app\n    restart: unless-stopped\n    # Loopback only: Caddy on this host is the sole client. Never publish 8080 on 0.0.0.0.\n    ports:\n      - \"127.0.0.1:8080:80\"\n    env_file: .env\n    environment:\n      - AP_CONTAINER_TYPE=APP\n    volumes:\n      - ./cache:/usr/src/app/cache\n    depends_on:\n      postgres:\n        condition: service_healthy\n      redis:\n        condition: service_healthy\n    # Overrides the image HEALTHCHECK (which probes ${AP_PORT:-80}); AP_PORT stays unset so 80 is correct.\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-fsS\", \"http://localhost:80/api/v1/health\"]\n      interval: 10s\n      timeout: 5s\n      start_period: 60s\n      retries: 5\n    networks:\n      - activepieces\n\n  worker:\n    image: ghcr.io/activepieces/activepieces:0.95.0\n    restart: unless-stopped\n    env_file: .env\n    environment:\n      - AP_CONTAINER_TYPE=WORKER\n    # One worker = one sandbox = one job; drain window = AP_FLOW_TIMEOUT_SECONDS + 105s.\n    stop_grace_period: 705s\n    deploy:\n      # Upstream ships replicas: 5; 2 fits a 4 GB host under the 0.5 CPU / 1 GB per-replica cap.\n      replicas: 2\n      resources:\n        limits:\n          cpus: \"0.5\"\n          memory: 1G\n    volumes:\n      - ./cache:/usr/src/app/cache\n    depends_on:\n      app:\n        condition: service_healthy\n    networks:\n      - activepieces\n\n  postgres:\n    image: pgvector/pgvector:0.8.0-pg14\n    container_name: activepieces-postgres\n    restart: unless-stopped\n    # Values interpolate from .env; no host port is published, only the activepieces bridge network.\n    environment:\n      - POSTGRES_DB=${AP_POSTGRES_DATABASE}\n      - POSTGRES_USER=${AP_POSTGRES_USERNAME}\n      - POSTGRES_PASSWORD=${AP_POSTGRES_PASSWORD}\n    volumes:\n      - postgres_data:/var/lib/postgresql/data\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready -U ${AP_POSTGRES_USERNAME} -d ${AP_POSTGRES_DATABASE}\"]\n      interval: 5s\n      timeout: 5s\n      retries: 10\n    networks:\n      - activepieces\n\n  redis:\n    image: redis:7.0.7\n    container_name: activepieces-redis\n    restart: unless-stopped\n    # BullMQ queue: AOF on, noeviction so job keys are never dropped. 256mb matches the 0.2 GB\n    # Redis share of the sizing budget; exceeding it makes writes fail rather than evict jobs.\n    command: [\"redis-server\", \"--appendonly\", \"yes\", \"--maxmemory\", \"256mb\", \"--maxmemory-policy\", \"noeviction\"]\n    volumes:\n      - redis_data:/data\n    healthcheck:\n      test: [\"CMD\", \"redis-cli\", \"ping\"]\n      interval: 5s\n      timeout: 3s\n      retries: 10\n    networks:\n      - activepieces\n\nvolumes:\n  postgres_data:\n  redis_data:\n\nnetworks:\n  activepieces:\n",
+    "default_port": 8080,
+    "container_service_name": "app",
+    "env_vars": [
+      {
+        "name": "AP_FRONTEND_URL",
+        "default": "http://localhost:8080",
+        "description": "Public origin used to build webhook URLs, OAuth redirects, UI links and the API CORS allow-list. The default matches a loopback-only run on default_port 8080; in production it must equal the HTTPS origin Caddy serves, or triggers, OAuth callbacks and browser CORS checks all fail.",
+        "required": true
+      },
+      {
+        "name": "AP_ENCRYPTION_KEY",
+        "default": "generate with: openssl rand -hex 16",
+        "description": "32 hex characters as generated by `openssl rand -hex 16` (128 bits of entropy, which upstream labels \"256 bit\"). Encrypts every stored connection credential (OAuth tokens, API keys) at rest. Losing it makes all existing connections unrecoverable; back it up together with the database dump.",
+        "required": true
+      },
+      {
+        "name": "AP_JWT_SECRET",
+        "default": "generate with: openssl rand -hex 32",
+        "description": "Signs user session JWTs and worker authentication tokens. Must be identical across APP and WORKER; rotating it invalidates all active sessions.",
+        "required": true
+      },
+      {
+        "name": "AP_PORT",
+        "default": "80",
+        "description": "Container-internal HTTP port read by the image HEALTHCHECK. Leave unset so it stays 80 and matches the compose publish of 127.0.0.1:8080:80 and the overridden healthcheck; changing it requires editing both.",
+        "required": false
+      },
+      {
+        "name": "AP_POSTGRES_PASSWORD",
+        "default": "generate with: openssl rand -hex 20",
+        "description": "PostgreSQL password consumed by APP, WORKER and the postgres container. Only applied at first volume initialization; changing it later requires ALTER USER inside the database.",
+        "required": true
+      },
+      {
+        "name": "AP_EXECUTION_MODE",
+        "default": "UNSANDBOXED",
+        "description": "UNSANDBOXED runs piece code inside the worker process (fastest, lowest RAM, trusted pieces only). Sandboxed modes isolate code steps via isolated-vm or Deno children at roughly 0.3-0.6 GB extra RAM per concurrent execution.",
+        "required": false
+      },
+      {
+        "name": "AP_FLOW_TIMEOUT_SECONDS",
+        "default": "600",
+        "description": "Maximum wall-clock runtime per flow execution. The worker stop_grace_period must stay at this value plus 105 seconds (705s default) so in-flight flows drain before SIGKILL.",
+        "required": false
+      },
+      {
+        "name": "AP_CONTAINER_TYPE",
+        "default": "APP",
+        "description": "Role selector for the unified image: APP serves HTTP/UI/socket.io on container port 80, WORKER polls the Redis queue and runs one job at a time with no HTTP listener (its image healthcheck short-circuits to healthy). Set per service in compose, never in the shared .env.",
+        "required": true
+      },
+      {
+        "name": "AP_TRIGGER_DEFAULT_POLL_INTERVAL",
+        "default": "5",
+        "description": "Minutes between checks for polling-based triggers. Lower values increase scheduled worker jobs and outbound API calls to integrated services.",
+        "required": false
+      },
+      {
+        "name": "AP_API_KEY",
+        "default": "generate with: openssl rand -hex 24",
+        "description": "Optional in the community edition. Shared secret for scripted /api/v1 calls; keep it out of the browser and rotate it if it leaks, since it bypasses per-user session auth.",
+        "required": false
+      },
+      {
+        "name": "AP_TOOL_SEARCH_ENABLED",
+        "default": "false",
+        "description": "Enables semantic action/trigger discovery for the MCP surface. It funds every embedding call through AP_OPENAI_API_KEY (falling back to the platform OpenAI provider key, then keyword-only search) and backfills the catalog on new pieces, which is why it ships disabled and why the 0.2 GB vector_index line only applies when it is on.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "activepieces.example.com {\n  encode zstd gzip\n  # Single origin: the APP container serves the UI, /api/v1, webhooks and socket.io on container port 80,\n  # published as 127.0.0.1:8080. No path splitting is needed. Caddy upgrades WebSockets automatically and\n  # sets X-Forwarded-Proto/For itself; flush_interval -1 keeps chat-agent SSE and streaming unbuffered.\n  reverse_proxy 127.0.0.1:8080 {\n    flush_interval -1\n    header_up Host {host}\n  }\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Preflight the host and generate secrets",
+      "description": "Require Docker Compose v2, at least 4 GB RAM and 25 GB free disk. Generate the encryption key, JWT secret, API key and database password into .env, then immediately copy AP_ENCRYPTION_KEY into a password manager: it is unrecoverable if lost. AP_TELEMETRY_ENABLED is set to false here, overriding the upstream default of true.",
+      "commands": "free -h && df -h . && docker compose version\nmkdir -p ~/stacks/activepieces && cd ~/stacks/activepieces\ncat > .env <<EOF\nAP_ENVIRONMENT=prod\nAP_FRONTEND_URL=https://activepieces.example.com\nAP_API_KEY=$(openssl rand -hex 24)\nAP_ENCRYPTION_KEY=$(openssl rand -hex 16)\nAP_JWT_SECRET=$(openssl rand -hex 32)\nAP_ENGINE_EXECUTABLE_PATH=dist/packages/engine/main.js\nAP_POSTGRES_DATABASE=activepieces\nAP_POSTGRES_HOST=postgres\nAP_POSTGRES_PORT=5432\nAP_POSTGRES_USERNAME=postgres\nAP_POSTGRES_PASSWORD=$(openssl rand -hex 20)\nAP_REDIS_HOST=redis\nAP_REDIS_PORT=6379\nAP_EXECUTION_MODE=UNSANDBOXED\nAP_FLOW_TIMEOUT_SECONDS=600\nAP_WEBHOOK_TIMEOUT_SECONDS=30\nAP_TRIGGER_DEFAULT_POLL_INTERVAL=5\nAP_TOOL_SEARCH_ENABLED=false\nAP_TELEMETRY_ENABLED=false\nEOF\nchmod 600 .env && mkdir -p cache"
+    },
+    {
+      "step_title": "2. Save the hardened compose template and start the stack",
+      "description": "Write the compose_yaml above to compose.yaml in the same directory. APP and WORKER share the pinned 0.95.0 image; Postgres and Redis stay unpublished on the internal network with healthchecks gating startup. Two worker replicas suit a 4 GB host; raise to five on 8 GB+.",
+      "commands": "docker compose config -q\ndocker compose pull\ndocker compose up -d\ndocker compose logs -f app --tail=50"
+    },
+    {
+      "step_title": "3. Verify health, worker registration and memory headroom",
+      "description": "Wait for the APP container to finish its boot migrations, then confirm /api/v1/health returns 200, every container is Up or healthy with no restart loop, port 8080 is bound to loopback only, and idle RSS leaves at least 1 GB free for the sandbox children spawned during executions.",
+      "commands": "curl -fsS http://127.0.0.1:8080/api/v1/health\ndocker compose ps\nss -ltnp | grep -E '127.0.0.1:8080'   # must NOT show 0.0.0.0:8080\ndocker stats --no-stream\ndocker compose logs app --tail=50 | grep -i -E 'migration|listening'\ndocker compose logs worker --tail=30"
+    },
+    {
+      "step_title": "4. Terminate TLS with Caddy and verify the public origin",
+      "description": "Install the Caddyfile above at /etc/caddy/Caddyfile. Caddy auto-provisions Let's Encrypt certificates and upgrades socket.io WebSockets. AP_FRONTEND_URL must exactly match this public HTTPS origin before you create any webhook trigger.",
+      "commands": "sudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy\ncurl -I https://activepieces.example.com"
+    },
+    {
+      "step_title": "5. Back up before every upgrade and drain workers on rollout",
+      "description": "Dump Postgres, archive the rebuildable piece cache, and store .env off-host. To upgrade, pin APP and WORKER to the same new image tag; the 705-second stop grace lets in-flight flows finish, and the version gate rejects mixed-tag rollouts instead of corrupting runs.",
+      "commands": "docker compose exec -T postgres pg_dump -U postgres activepieces | gzip > ap_$(date +%F).sql.gz\ntar czf cache_$(date +%F).tar.gz cache\ncp .env .env.$(date +%F) && chmod 600 .env.$(date +%F)\n# restore test: gunzip -c ap_YYYY-MM-DD.sql.gz | docker compose exec -T postgres psql -U postgres -d activepieces\n# upgrade: edit BOTH image tags to the new release, then\ndocker compose pull && docker compose up -d"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "worker exited with code 137 (OOMKilled)",
+      "cause": "On 2 GB hosts the APP (~0.7 GB), Postgres (~0.4 GB) and the OS leave no room for the engine child plus the isolated-vm/Deno sandbox forked per code step. Under cgroup v2 the 1G per-worker limit is enforced by the kernel, so the container is OOMKilled with exit 137 and a restart loop in docker compose ps; this is a sizing failure, not an application bug.",
+      "fix_commands": "free -m\ndocker inspect -f '{{.Name}} {{.State.OOMKilled}} {{.State.ExitCode}}' $(docker compose ps -q)\ncat /sys/fs/cgroup/memory.events 2>/dev/null | head -n 5\ndmesg -T | grep -i -E 'oom|killed process' | tail -n 10\n# Move to >= 4 GB RAM, keep the 1G per-worker limit, and scale down until headroom exists:\ndocker compose up -d --scale worker=1"
+    },
+    {
+      "error_signature": "password authentication failed for user \"postgres\"",
+      "cause": "POSTGRES_PASSWORD is only honored when the postgres_data volume is first initialized. Editing AP_POSTGRES_PASSWORD afterwards leaves the old credential inside the database while APP and WORKER authenticate with the new one.",
+      "fix_commands": "docker compose exec postgres psql -U postgres -c \"ALTER USER postgres PASSWORD 'THE_NEW_VALUE';\"\n# Only if the instance is still empty and data loss is acceptable:\ndocker compose down -v && docker compose up -d"
+    },
+    {
+      "error_signature": "WebSocket connection to 'wss://activepieces.example.com/socket.io/?EIO=4&transport=websocket' failed",
+      "cause": "The reverse proxy strips Upgrade/Connection headers or downgrades to HTTP/1.0, so socket.io live run updates disconnect. The APP serves UI, API and socket.io on one port; no path split is needed, only correct WebSocket upgrade handling.",
+      "fix_commands": "# Caddy upgrades WebSockets automatically; confirm the Caddyfile above is active:\nsudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy\n# nginx equivalent: proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection \"upgrade\";"
+    },
+    {
+      "error_signature": "Worker rejects jobs after upgrade: app/worker version mismatch",
+      "cause": "A version gate compares the release version shipped in each container's package.json. APP on 0.95.0 with WORKER on an older tag (or the reverse) refuses to cooperate, so flows queue in Redis but never execute.",
+      "fix_commands": "grep -n 'image: ghcr.io/activepieces' compose.yaml\n# Pin BOTH services to the identical tag, then:\ndocker compose pull && docker compose up -d\ndocker compose logs worker --tail=30"
+    },
+    {
+      "error_signature": "Webhook trigger returns 404 although the flow is enabled",
+      "cause": "AP_FRONTEND_URL does not match the public origin (often left at http://localhost:8080), so the webhook URL generated by the builder points at the wrong host, or the flow was saved but never published.",
+      "fix_commands": "grep AP_FRONTEND_URL .env   # must equal https://your-public-host\ndocker compose up -d app\n# Re-copy the webhook URL from the trigger after restart, then test:\ncurl -i -X POST https://activepieces.example.com/api/v1/webhooks/FLOW_ID"
+    },
+    {
+      "error_signature": "Worker log: 'OOM command not allowed when used memory > maxmemory' and flows stuck in queued",
+      "cause": "The compose file pins redis-server --maxmemory 256mb --maxmemory-policy noeviction so BullMQ job keys are never silently evicted. The trade-off is that once the AOF-backed queue plus BullMQ metadata reaches 256 MB, Redis rejects every write: workers stop dequeuing, runs stay queued forever, and docker compose ps still shows everything healthy.",
+      "fix_commands": "docker compose exec redis redis-cli info memory | grep -E 'used_memory_human|maxmemory_human|maxmemory_policy'\ndocker compose exec redis redis-cli dbsize\n# Let workers drain the backlog, then raise the cap in compose.yaml (--maxmemory 1gb, keep noeviction):\ndocker compose up -d redis\ndocker compose exec redis redis-cli info persistence | grep -E 'aof_enabled|aof_last_write_status'"
+    },
+    {
+      "error_signature": "All piece connections fail to decrypt after key rotation",
+      "cause": "AP_ENCRYPTION_KEY encrypts every stored OAuth token and API credential at rest. Regenerating it, or restoring a database backup without the matching .env, makes existing connections undecryptable. There is no recovery path without the original key.",
+      "fix_commands": "docker compose logs app --tail=100 | grep -i -E 'decrypt|encryption'\n# Restore the ORIGINAL AP_ENCRYPTION_KEY from your password manager into .env, then:\ndocker compose up -d app worker\n# If the key is truly lost, delete and re-authorize every connection in the UI."
+    },
+    {
+      "error_signature": "app restarts in a loop: 'relation \"flow_run\" does not exist' or 'extension \"vector\" is not available'",
+      "cause": "The APP container runs the ordered migration set on boot, before /api/v1/health can turn green, and the image bakes migration-manifest.json for tag-based rollback. Migrations fail when Postgres is not yet accepting connections, or when pgvector/pgvector:0.8.0-pg14 is swapped for a stock postgres image, so the healthcheck never passes and the worker never starts.",
+      "fix_commands": "docker compose logs app --tail=200 | grep -i -E 'migration|error|vector'\ndocker compose exec postgres psql -U postgres -d activepieces -c '\\dx'\ndocker compose exec postgres psql -U postgres -d activepieces -c '\\dt' | head -n 20\n# Restore the pgvector tag, then let the APP retry its migrations:\ndocker compose up -d postgres app"
+    },
+    {
+      "error_signature": "EACCES: permission denied, mkdir '/usr/src/app/cache/...' when a piece installs",
+      "cause": "./cache is a host bind mount shared by APP and WORKER, and the image declares no USER, so the tree is created root-owned with the host umask. Restoring a cache tarball as a non-root user, or adding a user override, leaves pieces unable to write while both roles race on a half-written cache directory.",
+      "fix_commands": "ls -ld cache && docker compose exec app id\ndocker compose exec app sh -c 'touch /usr/src/app/cache/.probe && rm /usr/src/app/cache/.probe && echo writable'\nsudo chown -R 0:0 cache && sudo chmod -R 0775 cache\ndocker compose restart app worker"
+    },
+    {
+      "error_signature": "413 Request Entity Too Large on a webhook POST, or browser 'Access-Control-Allow-Origin' CORS errors",
+      "cause": "A fronting nginx applies client_max_body_size 1m by default and truncates webhook payloads and file-upload pieces before they reach the APP; Caddy imposes no such default cap, so the limit usually lives in nginx or a CDN. Separately, AP_FRONTEND_URL defines the origin the API trusts, so browsing a different host than the configured one fails CORS on /api/v1 and socket.io.",
+      "fix_commands": "grep -E '^AP_FRONTEND_URL' .env   # must equal the origin in the browser address bar\n# nginx: client_max_body_size 100m; proxy_set_header Origin $http_origin; then\nsudo nginx -t && sudo systemctl reload nginx\ncurl -sS -o /dev/null -w '%{http_code}\\n' -X POST https://activepieces.example.com/api/v1/webhooks/FLOW_ID -d '{}'"
+    },
+    {
+      "error_signature": "socket.io 'Session ID unknown' or constant polling fallback after scaling APP",
+      "cause": "socket.io clients pin to the APP instance that completed the handshake. Running more than one APP replica behind a round-robin proxy without sticky sessions sends the polling transport to a different instance, which rejects the session.",
+      "fix_commands": "docker compose ps app   # keep exactly one APP replica\ndocker compose up -d --scale app=1\n# If you must scale APP, add sticky sessions (Caddy: lb_policy ip_hash) and re-check:\ncurl -sS -o /dev/null -w '%{http_code}\\n' https://activepieces.example.com/api/v1/health"
+    }
+  ],
+  "architecture_notes": "Activepieces ships one Node 24.22.1 (bookworm-slim) image in two roles selected by AP_CONTAINER_TYPE. APP runs tini as PID 1 (so orphaned sandbox children are reaped instead of piling up as zombies), the Fastify API, the prebuilt builder UI, socket.io live-update channels and the trigger scheduler on container port 80. WORKER runs no HTTP server at all: its image healthcheck short-circuits to healthy for AP_CONTAINER_TYPE=WORKER. Workers poll a BullMQ queue in Redis 7 and execute exactly one job per replica (ADR 0003): the worker forks an engine child from AP_ENGINE_EXECUTABLE_PATH, and code steps compile through esbuild 0.25.0 and spawn isolated-vm 6.2.0 isolates or Deno 2.9.3 / Bun 1.4.4 sandboxes resolved via AP_DENO_PATH. Upstream caps each replica at 0.5 CPU / 1 GB and scales horizontally with five replicas by default; this guide pins two for a 4 GB host.\n\nThe app↔worker version gate reads <cwd>/package.json in each container, which is why the worker image ships the workspace package.json rather than 0.0.0. Mixed tags fail fast instead of corrupting runs. Note that main is already at manifest version 0.96.0 while the compose file and latest release tag pin 0.95.0 — pin explicitly and upgrade both services together.\n\nMemory spikes are execution-driven, not request-driven. Idle APP sits near 0.6-0.8 GB RSS (V8 heap plus the piece catalog); each active worker adds a 0.2-0.4 GB parent plus a 0.2-0.6 GB engine child, and chat-agent jobs lazy-load the bundled ai-sdk graph only when they run. Large JSON step outputs and file-processing pieces push children toward the 1 GB cap; poppler-utils ships in the unified image, so PDF pieces work, but the dedicated Dockerfile.worker image installs only ca-certificates, procps and tini — switching to it changes which pieces succeed and moves the cache path to /app/cache. The 4 GB baseline splits as 2.0 GB app_core (APP ~0.8 plus two capped workers), 0.8 GB database_cache (Postgres ~0.6, Redis ~0.2), 0.2 GB vector_index for optional pgvector tool-search embeddings, and 1.0 GB os_headroom. Peak is higher than the split: 0.8 + 2 x 1.0 GB of worker quota is 2.8 GB, so on a 4 GB host the binding constraint is the cgroup limit and host RAM together — expect OOMKills under two simultaneous heavy flows, and drop to one replica or move to 8 GB before raising replicas.\n\nPersistence lives in three places: the postgres_data volume (pgvector/pgvector:0.8.0-pg14) holds flows, versions, encrypted connections and flow_run/step-output history, the table that grows without bound unless pruned; redis_data with AOF keeps queued jobs across restarts, capped at 256mb with noeviction so a backlog fails loudly instead of silently dropping jobs; ./cache is a rebuildable npm piece cache shared by APP and WORKER, root-owned because the image declares no USER. AP_ENCRYPTION_KEY, not the database alone, is the true root of secret recovery. The APP container applies migrations at boot before the health endpoint turns green, so the pgvector tag matters even when tool search is disabled.\n\nBehind the proxy, one APP replica keeps socket.io handshakes coherent; Caddy upgrades WebSockets automatically and flush_interval -1 keeps chat-agent streaming unbuffered, while AP_FRONTEND_URL must equal the public origin or webhooks, OAuth redirects and CORS all break. Scaling bottlenecks, in order: worker concurrency (add replicas, never threads), Postgres flow_run bloat and connection count, then Redis single-threaded queue throughput. The 705 s stop grace (AP_FLOW_TIMEOUT_SECONDS 600 + 105) lets in-flight flows finish before SIGKILL — never shorten it during upgrades.",
+  "faqs": [
+    {
+      "question": "Does Activepieces require a GPU or a local LLM to run?",
+      "answer": "No. The platform is pure Node.js orchestration; AI pieces call hosted APIs such as OpenAI, Anthropic or OpenRouter over HTTPS. A local model is optional: point an Ollama or OpenAI-compatible piece at a sidecar, in which case the gpu_vram_tiers apply to that sidecar only (about 6 GB VRAM for a 7B Q4 model), never to Activepieces itself."
+    },
+    {
+      "question": "Which AP_EXECUTION_MODE should a production instance use?",
+      "answer": "The shipped default UNSANDBOXED executes piece code inside the worker process: fastest and lowest RAM, acceptable when every piece comes from the official npm catalog. If users write custom Code steps or install third-party pieces, switch to a sandboxed mode so code runs in isolated-vm isolates or Deno 2.9.3 children, and budget an extra 0.3-0.6 GB per concurrent sandbox."
+    },
+    {
+      "question": "How do Activepieces pieces become MCP servers?",
+      "answer": "Every piece is automatically exposed as MCP tools, so Claude Desktop, Cursor or Windsurf can call your integrations directly. Setting AP_TOOL_SEARCH_ENABLED=true adds semantic tool discovery over the catalog; it embeds via AP_OPENAI_API_KEY, falling back to the platform's configured OpenAI provider key and then to keyword-only search, which is why it ships disabled."
+    },
+    {
+      "question": "Why does upstream run five worker replicas, and can I run fewer?",
+      "answer": "Replicas equal maximum concurrent flow executions: one worker runs one sandboxed job at a time, capped at 0.5 CPU / 1 GB. A small team on a 4 GB host should start with one or two replicas and scale out only when queue latency appears; five replicas plus chat-agent workloads is an 8 GB / 4 vCPU configuration."
+    },
+    {
+      "question": "What is the safe backup and upgrade procedure?",
+      "answer": "pg_dump the Postgres volume, tar the ./cache directory, and store .env off-host; AP_ENCRYPTION_KEY is as critical as the database itself. To upgrade, pin APP and WORKER to the same new image tag and run docker compose pull followed by up -d. The 705-second stop grace drains in-flight flows, and the version gate makes mixed-tag rollouts fail fast instead of corrupting runs."
+    },
+    {
+      "question": "Should I use the unified image or the dedicated Dockerfile.worker image?",
+      "answer": "Keep the unified ghcr.io/activepieces/activepieces image for both roles, as upstream compose does: one tag, one version gate, and the full toolchain (poppler-utils, iptables, libcap2, python3, g++) present in the worker. The dedicated Dockerfile.worker image is smaller and drops to ca-certificates, procps and tini, but it changes the cache path to /app/cache and loses the file-processing utilities, so pieces that shell out behave differently between the two."
+    }
+  ]
+}
