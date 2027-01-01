@@ -7,7 +7,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 
 ---
 
-## Verified Self-Hosting Sizing Matrix (33 Tools)
+## Verified Self-Hosting Sizing Matrix (34 Tools)
 
 | Tool Calculator | Category | Min RAM | Base CPU | GPU Needed | Cheapest Matched Host | Interactive Tool |
 | :--- | :--- | ---: | ---: | :--- | :--- | :--- |
@@ -25,6 +25,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 | [`next-ai-draw-io`](https://super-cz.github.io/selfhost-ai-calc/tools/next-ai-draw-io/) | MCP Servers | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/next-ai-draw-io/) |
 | [`qdrant`](https://super-cz.github.io/selfhost-ai-calc/tools/qdrant/) | RAG & Vector DB | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/qdrant/) |
 | [`activepieces`](https://super-cz.github.io/selfhost-ai-calc/tools/activepieces/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/activepieces/) |
+| [`autoclip`](https://super-cz.github.io/selfhost-ai-calc/tools/autoclip/) | MCP Servers | 4.0 GB | 4 vCPU | Optional | $8.49/mo (Hetzner CX32) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/autoclip/) |
 | [`ffmpeg-skill`](https://super-cz.github.io/selfhost-ai-calc/tools/ffmpeg-skill/) | MCP Servers | 4.0 GB | 4 vCPU | Optional | $8.49/mo (Hetzner CX32) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/ffmpeg-skill/) |
 | [`trail-code`](https://super-cz.github.io/selfhost-ai-calc/tools/trail-code/) | MCP Servers | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/trail-code/) |
 | [`arcreel`](https://super-cz.github.io/selfhost-ai-calc/tools/arcreel/) | AI Agents | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/arcreel/) |
