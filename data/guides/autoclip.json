@@ -1,0 +1,215 @@
+{
+  "slug": "autoclip",
+  "title": "AutoClip Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "zhouxiaoka/autoclip",
+  "repo_url": "https://github.com/zhouxiaoka/autoclip",
+  "category": "MCP Servers",
+  "updated_at": "2027-01-01",
+  "verified_version": "v1.8.5",
+  "stars_snapshot": 25816,
+  "license": "MIT",
+  "summary": "AutoClip is a local-first, MIT-licensed AI clipping engine that turns long videos into captioned vertical shorts from a single Python 3.11 container: FastAPI plus uvicorn serve the Vite UI and /api on one port, backed by a SQLite persistent batch queue and a bounded ffmpeg/yt-dlp thread pool. It ships an MCP server (autoclip-mcp) for agent-driven clipping and runs against DashScope, OpenAI-compatible gateways such as OpenRouter, Gemini, SiliconFlow, or fully offline Ollama/LM Studio.",
+  "verdict_150w": "AutoClip is the rare single-container AI tool: one uvicorn worker, embedded SQLite, no Postgres, Redis, Celery, or vector store to babysit. The honest production floor is 4 GB RAM, 4 vCPU, and 50 GB NVMe. On 2 GB VPSes the kernel OOM-kills ffmpeg children mid-render (exit 137) once two 1080p reframe jobs overlap; 4 GB absorbs three concurrent renders plus page cache. Self-host when you clip weekly, need source footage to stay on your hardware, or already pay for LLM tokens: an OpenRouter budget model at $0.0525 per 1M blended tokens costs cents per video versus roughly $29 per month per OpusClip-style seat. Two operational traps dominate. The image runs as a non-root user, so root-owned bind mounts fail with Errno 13 until you chown data, logs, and uploads. And disk, not RAM, dies first as sources, temp transcodes, and per-platform outputs accumulate, so cron-prune data/temp and data/output. Choose SaaS only to avoid owning render queues.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 1.0,
+    "base_vcpu": 4,
+    "base_disk_gb": 50,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 1.6,
+      "database_cache": 0.4,
+      "vector_index": 0.0,
+      "os_headroom": 2.0
+    },
+    "saas_cloud_equivalent_usd_mo": 29.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  # Single-kernel app: Web UI + API + SQLite persistent batch queue + bounded thread pool\n  autoclip:\n    build:\n      context: .\n      dockerfile: Dockerfile\n    image: autoclip:local\n    container_name: autoclip-app\n    restart: unless-stopped\n    # Upstream parameterizes the bind address with ${AUTOCLIP_BIND_HOST:-127.0.0.1}.\n    # This guide hardcodes 127.0.0.1 so a stray variable can never publish on 0.0.0.0.\n    ports:\n      - \"127.0.0.1:8000:8000\"  # FastAPI listener: /api and the built Vite UI share container port 8000\n      - \"127.0.0.1:3000:8000\"  # UI convenience alias, same upstream listener\n    volumes:\n      - ./data:/app/data      # autoclip.db, projects/, temp/, output/\n      - ./logs:/app/logs\n      - ./uploads:/app/uploads\n    extra_hosts:\n      - \"host.docker.internal:host-gateway\"  # reach a host-local Ollama / LM Studio from inside the container\n    environment:\n      - DATABASE_URL=sqlite:///./data/autoclip.db\n      - AUTOCLIP_DATA_DIR=/app/data\n      - ENVIRONMENT=production\n      - DEBUG=false\n      - LOG_LEVEL=INFO\n      - LLM_PROVIDER=${LLM_PROVIDER:-dashscope}\n      - API_MODEL_NAME=${API_MODEL_NAME:-qwen-plus}\n      - API_DASHSCOPE_API_KEY=${API_DASHSCOPE_API_KEY:-}\n      - API_OPENAI_API_KEY=${API_OPENAI_API_KEY:-}\n      - OPENAI_BASE_URL=${OPENAI_BASE_URL:-}\n      - DASHSCOPE_BASE_URL=${DASHSCOPE_BASE_URL:-}\n      - API_GEMINI_API_KEY=${API_GEMINI_API_KEY:-}\n      - API_SILICONFLOW_API_KEY=${API_SILICONFLOW_API_KEY:-}\n      - UPLOAD_POST_API_KEY=${UPLOAD_POST_API_KEY:-}\n      - UPLOAD_POST_USER=${UPLOAD_POST_USER:-}\n      - AUTOCLIP_ALLOWED_ORIGINS=${AUTOCLIP_ALLOWED_ORIGINS:-}\n      - AUTOCLIP_ALLOWED_HOSTS=${AUTOCLIP_ALLOWED_HOSTS:-}\n      - AUTOCLIP_API_TOKEN=${AUTOCLIP_API_TOKEN:?generate with openssl rand -hex 32}\n      - AUTOCLIP_YT_SUBTITLE_LANGS=${AUTOCLIP_YT_SUBTITLE_LANGS:-}\n    security_opt:\n      - no-new-privileges:true\n    mem_limit: 3g\n    logging:\n      driver: json-file\n      options:\n        max-size: \"10m\"\n        max-file: \"3\"\n    healthcheck:\n      test: [\"CMD\", \"curl\", \"-f\", \"http://localhost:8000/api/v1/health/\"]\n      interval: 30s\n      timeout: 10s\n      retries: 3\n      start_period: 40s\n\nnetworks:\n  default:\n    name: autoclip-network\n",
+    "default_port": 3000,
+    "container_service_name": "autoclip",
+    "env_vars": [
+      {
+        "name": "AUTOCLIP_API_TOKEN",
+        "default": "",
+        "required": true,
+        "description": "Bearer token guarding the API. Upstream ships it as an optional pass-through (${AUTOCLIP_API_TOKEN:-}); this guide makes it mandatory with :? so Compose refuses to start without it. Generate with openssl rand -hex 32 and confirm the bundled UI can authenticate before exposing the stack beyond loopback."
+      },
+      {
+        "name": "DATABASE_URL",
+        "default": "sqlite:///./data/autoclip.db",
+        "required": true,
+        "description": "SQLAlchemy connection string. Upstream ships SQLite only; keep the database inside the ./data bind mount on local NVMe, never on NFS."
+      },
+      {
+        "name": "LLM_PROVIDER",
+        "default": "dashscope",
+        "required": true,
+        "description": "Provider for moment selection, titles, and copywriting: dashscope, openai, gemini, or siliconflow. openai also covers any OpenAI-compatible gateway."
+      },
+      {
+        "name": "API_MODEL_NAME",
+        "default": "qwen-plus",
+        "required": true,
+        "description": "Model id sent to the provider. With OpenRouter use a catalog id such as qwen/qwen4-35b-a3b (about $0.0525 per 1M blended tokens in the current snapshot)."
+      },
+      {
+        "name": "API_DASHSCOPE_API_KEY",
+        "default": "",
+        "required": false,
+        "description": "Required when LLM_PROVIDER=dashscope, the upstream default. DASHSCOPE_BASE_URL can override the endpoint for compatible relays."
+      },
+      {
+        "name": "API_OPENAI_API_KEY",
+        "default": "",
+        "required": false,
+        "description": "Required when LLM_PROVIDER=openai, including OpenRouter and local Ollama/LM Studio endpoints used through the OpenAI-compatible path."
+      },
+      {
+        "name": "OPENAI_BASE_URL",
+        "default": "",
+        "required": false,
+        "description": "Overrides the OpenAI-compatible endpoint, e.g. https://openrouter.ai/api/v1 for OpenRouter. For a host-local Ollama or LM Studio use http://host.docker.internal:11434/v1 — never 127.0.0.1, which resolves to the container itself; the compose extra_hosts entry makes the host-gateway name resolvable on Linux."
+      },
+      {
+        "name": "AUTOCLIP_ALLOWED_HOSTS",
+        "default": "",
+        "required": true,
+        "description": "Public hostnames the backend accepts behind a reverse proxy; set to your domain or expect 403s on /api/v1 while loopback requests still succeed. Pair with AUTOCLIP_ALLOWED_ORIGINS=https://your-domain so browser CORS and WebSocket handshakes pass."
+      },
+      {
+        "name": "AUTOCLIP_BIND_HOST",
+        "default": "127.0.0.1",
+        "required": false,
+        "description": "Upstream knob that selects the host bind address for ports 8000 and 3000. This guide deliberately drops it and hardcodes 127.0.0.1, so no environment variable can accidentally publish the listener on 0.0.0.0."
+      }
+    ],
+    "reverse_proxy_caddyfile": "autoclip.example.com {\n  encode zstd gzip\n  # UI, /api/v1 and WebSocket progress upgrades all share one upstream listener.\n  # Caddy forwards Connection/Upgrade headers automatically; no path split needed.\n  # Caddy imposes no client_max_body_size equivalent, so multi-GB source uploads pass through.\n  reverse_proxy 127.0.0.1:3000\n}\n"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Preflight the host and fetch the v1.8.5 source",
+      "description": "Verify at least 4 GB RAM, 4 vCPU, and 50 GB free NVMe before building. AutoClip publishes no registry image: the official Dockerfile is a local three-stage build (node:18-slim frontend builder, python:3.11-slim backend builder, python:3.11-slim runtime), so clone the exact release tag rather than main.",
+      "commands": "free -m && df -h / && nproc\ndocker --version && docker compose version\ngit clone --branch v1.8.5 --depth 1 https://github.com/zhouxiaoka/autoclip.git ~/stacks/autoclip\ncd ~/stacks/autoclip && git describe --tags"
+    },
+    {
+      "step_title": "2. Write .env with a strong API token and provider keys",
+      "description": "Paste your DashScope key into API_DASHSCOPE_API_KEY. To route through OpenRouter instead, set LLM_PROVIDER=openai, OPENAI_BASE_URL=https://openrouter.ai/api/v1, API_MODEL_NAME=qwen/qwen4-35b-a3b, and supply API_OPENAI_API_KEY. Replace autoclip.example.com with your real domain. Keep the file at mode 600: it holds a bearer token and provider secrets.",
+      "commands": "cd ~/stacks/autoclip\ncat > .env <<EOF\nAUTOCLIP_API_TOKEN=$(openssl rand -hex 32)\nLLM_PROVIDER=dashscope\nAPI_MODEL_NAME=qwen-plus\nAPI_DASHSCOPE_API_KEY=\nAUTOCLIP_ALLOWED_HOSTS=autoclip.example.com\nAUTOCLIP_ALLOWED_ORIGINS=https://autoclip.example.com\nEOF\nchmod 600 .env && grep -c . .env"
+    },
+    {
+      "step_title": "3. Install the hardened compose file and build the image",
+      "description": "Save the hardened compose_yaml from this guide as docker-compose.yml in the repo root, replacing the upstream file. Deltas: loopback-pinned ports with AUTOCLIP_BIND_HOST removed, a mandatory AUTOCLIP_API_TOKEN, a 3g cgroup memory cap, no-new-privileges, rotated json-file logs, and a host-gateway alias for local Ollama. The build compiles the Vite frontend with npm ci and installs the pinned Python dependencies, so keep 2 GB RAM free while it runs.",
+      "commands": "cd ~/stacks/autoclip\ndocker compose config --quiet && echo COMPOSE_SYNTAX_OK\ndocker compose build\ndocker image inspect autoclip:local --format 'image_bytes={{.Size}}'"
+    },
+    {
+      "step_title": "4. Chown the bind mounts to the non-root container user, then start",
+      "description": "The runtime stage creates a system user (USER autoclip) and chowns /app inside the image, but Docker creates missing bind-mount directories on the host as root:root, and those mounts shadow the pre-chowned image paths. Without this step the entrypoint fails on SQLite, temp transcodes, and log writes with Errno 13.",
+      "commands": "cd ~/stacks/autoclip\nmkdir -p data logs uploads\nAC_UID=$(docker run --rm --entrypoint sh autoclip:local -c 'id -u autoclip')\nAC_GID=$(docker run --rm --entrypoint sh autoclip:local -c 'id -g autoclip')\necho \"container uid:gid = ${AC_UID}:${AC_GID}\"\nsudo chown -R \"${AC_UID}:${AC_GID}\" data logs uploads\ndocker compose up -d\ndocker compose logs -f --tail=80 autoclip"
+    },
+    {
+      "step_title": "5. Verify health, UI, writability, and idle memory headroom",
+      "description": "The healthcheck allows a 40s start_period while the entrypoint initializes SQLite and runs Alembic migrations. Expect HTTP 200 from /api/v1/health/, a healthy container state, writable data mounts, and idle RSS around 0.8-1.2 GB. Submit one short test clip before opening the firewall.",
+      "commands": "curl -fsS http://127.0.0.1:8000/api/v1/health/\ncurl -fsS -o /dev/null http://127.0.0.1:3000/ && echo UI_OK\ndocker compose ps\ndocker stats --no-stream autoclip-app\ndocker compose exec -T autoclip sh -lc 'id; ls -ld /app/data; touch /app/data/.write-test && rm /app/data/.write-test && echo DATA_WRITABLE'"
+    },
+    {
+      "step_title": "6. Terminate TLS with Caddy and firewall the app ports",
+      "description": "Save the reverse_proxy_caddyfile above as /etc/caddy/Caddyfile with your domain. Caddy forwards the UI, /api, and WebSocket progress upgrades to the single loopback listener on 127.0.0.1:3000; ufw keeps host ports 3000 and 8000 unreachable from the internet even though they are already loopback-bound.",
+      "commands": "sudo caddy validate --config /etc/caddy/Caddyfile\nsudo systemctl reload caddy\nsudo ufw deny 3000/tcp\nsudo ufw deny 8000/tcp\ncurl -fsS https://autoclip.example.com/api/v1/health/"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "PermissionError: [Errno 13] Permission denied: '/app/data/autoclip.db' or sqlite3.OperationalError: unable to open database file",
+      "cause": "The runtime stage runs as the non-root system user autoclip, but Docker creates missing bind-mount directories on the host as root:root 0755 and those mounts shadow the pre-chowned image paths, so SQLite, temp transcodes, and log writes all fail.",
+      "fix_commands": "docker compose exec -T autoclip sh -lc 'id; ls -ld /app/data /app/logs /app/uploads'\ndocker run --rm --entrypoint sh autoclip:local -c 'id -u autoclip; id -g autoclip'\n# Replace 999:999 with the uid:gid printed above:\nsudo chown -R 999:999 data logs uploads\ndocker compose restart autoclip\ndocker compose exec -T autoclip sh -lc 'touch /app/data/.w && rm /app/data/.w && echo DATA_WRITABLE'"
+    },
+    {
+      "error_signature": "autoclip-app exited with code 137 (OOMKilled) during rendering",
+      "cause": "Two or more concurrent ffmpeg 1080p reframe jobs each allocate 250-450 MB for decoder frames, filter graphs, and libx264 lookahead. On a 2 GB host the kernel OOM killer takes the render or the whole uvicorn process; with mem_limit: 3g the cgroup OOM killer instead reaps the largest RSS process, usually one ffmpeg child.",
+      "fix_commands": "free -m\ndmesg -T | grep -iE 'oom|killed process' | tail -n 10\ndocker inspect autoclip-app --format '{{.State.OOMKilled}} exit={{.State.ExitCode}}'\ndocker exec autoclip-app sh -lc 'cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events' 2>/dev/null\n# Move to a 4 GB host, keep mem_limit: 3g, and lower concurrent batch jobs."
+    },
+    {
+      "error_signature": "autoclip-app (unhealthy): curl: (7) Failed to connect to localhost port 8000",
+      "cause": "The entrypoint is still running init_database.py and Alembic inside the 40s start_period, another process already owns host port 8000 or 3000, or a failed migration aborted startup before uvicorn bound the listener.",
+      "fix_commands": "docker compose logs --tail=120 autoclip\nss -ltnp | grep -E ':3000|:8000'\ndocker inspect autoclip-app --format '{{.State.Health.Status}} {{range .State.Health.Log}}{{.ExitCode}} {{end}}'\n# Wait for migrations to finish; if a port conflicts, stop the squatter or remap the host port."
+    },
+    {
+      "error_signature": "403 Forbidden on /api/v1 routes or CORS errors only via the public domain",
+      "cause": "AUTOCLIP_ALLOWED_HOSTS and AUTOCLIP_ALLOWED_ORIGINS are empty, so the backend rejects the proxied Host and Origin headers while loopback requests still succeed — the classic works-locally-breaks-behind-proxy split.",
+      "fix_commands": "# Set both to your domain in .env, then recreate:\ndocker compose up -d --force-recreate autoclip\ncurl -fsS -H 'Host: autoclip.example.com' http://127.0.0.1:8000/api/v1/health/\ncurl -fsS -H 'Origin: https://autoclip.example.com' -o /dev/null -w '%{http_code}\\n' http://127.0.0.1:3000/api/v1/health/"
+    },
+    {
+      "error_signature": "Progress never advances behind the proxy: 'WebSocket connection failed' or 502 Bad Gateway on the progress stream",
+      "cause": "WebSocket progress upgrades share the single uvicorn listener, so any hop that strips Connection/Upgrade, rewrites the Host header, or reloads mid-session breaks them. Caddy v2 forwards the upgrade automatically, which makes a missing ALLOWED_HOSTS/ORIGINS entry or an intermediate proxy the usual culprit.",
+      "fix_commands": "curl -fsS -o /dev/null -w '%{http_code}\\n' https://autoclip.example.com/api/v1/health/\ncurl -i -N -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \\\n  -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' https://autoclip.example.com/ 2>&1 | head -n 20\nsudo journalctl -u caddy --no-pager -n 50\n# Bypass TLS to prove the loopback upstream itself is healthy:\ncurl -fsS -H 'Host: autoclip.example.com' http://127.0.0.1:3000/api/v1/health/"
+    },
+    {
+      "error_signature": "Restart loop after a version bump: alembic.util.exc.CommandError or sqlite3.OperationalError: no such column",
+      "cause": "The entrypoint re-runs init_database.py and Alembic on every start. A partially applied migration, a hand-edited autoclip.db, or jumping several tags leaves alembic_version ahead of the checked-out code, so startup aborts before uvicorn binds port 8000.",
+      "fix_commands": "docker compose logs --tail=200 autoclip | grep -iE 'alembic|migrat|traceback|error'\ndocker compose stop autoclip\ncp -a data/autoclip.db \"data/autoclip.db.$(date +%F-%H%M)\"\ngit -C ~/stacks/autoclip fetch --tags && git -C ~/stacks/autoclip checkout v1.8.5\ndocker compose up -d --build\n# If it still fails, restore the pre-upgrade database and retry on the previous tag:\n# cp -a data/autoclip.db.2027-01-01-1200 data/autoclip.db"
+    },
+    {
+      "error_signature": "ConnectionError: [Errno 111] Connection refused to 127.0.0.1:11434 when LLM_PROVIDER=openai",
+      "cause": "Inside the container 127.0.0.1 is the container's own loopback, not the host, so an Ollama or LM Studio server bound to the host loopback is unreachable. The compose extra_hosts entry provides the host-gateway alias that does work on Linux.",
+      "fix_commands": "docker compose exec -T autoclip sh -lc 'getent hosts host.docker.internal'\ndocker compose exec -T autoclip curl -fsS http://host.docker.internal:11434/api/tags | head -c 400\n# In .env set OPENAI_BASE_URL=http://host.docker.internal:11434/v1, then:\ndocker compose up -d --force-recreate autoclip"
+    },
+    {
+      "error_signature": "ERROR: [youtube] Sign in to confirm you're not a bot",
+      "cause": "yt-dlp extraction from datacenter IPs triggers YouTube bot checks; this is an egress reputation problem, not an AutoClip bug.",
+      "fix_commands": "docker compose exec -T autoclip yt-dlp --version\n# Supply account cookies to yt-dlp, download from a residential connection, or upload the local file instead.\n# Set AUTOCLIP_YT_SUBTITLE_LANGS to prefer existing subtitles over re-transcription."
+    },
+    {
+      "error_signature": "sqlalchemy.exc.OperationalError: (sqlite3.OperationalError) database is locked",
+      "cause": "SQLite is single-writer; the batch queue hits lock contention when ./data sits on NFS/network storage, when the volume is nearly full, or when too many jobs commit concurrently.",
+      "fix_commands": "docker compose exec -T autoclip ls -l /app/data\ndf -T ./data && df -h ./data\n# Relocate ./data to local NVMe (ext4/xfs), lower job concurrency, and restart: docker compose restart autoclip"
+    },
+    {
+      "error_signature": "OSError: [Errno 28] No space left on device during export",
+      "cause": "Retained source uploads, data/temp transcodes, and per-platform outputs fill the volume; video workloads exhaust disk long before RAM, and a full volume also breaks SQLite writes and Alembic migrations.",
+      "fix_commands": "df -h\ndu -sh data/* uploads logs | sort -h\ndocker compose exec -T autoclip sh -lc 'du -sh /app/data/temp /app/data/output 2>/dev/null'\n# Prune data/temp and finished data/output projects, then cron the cleanup weekly."
+    }
+  ],
+  "architecture_notes": "Process topology is deliberately monolithic. docker-entrypoint.sh initializes the SQLite schema (scripts/ops/init_database.py plus Alembic) and then execs the image CMD, a single uvicorn worker running backend.main:app on 0.0.0.0:8000. That one listener serves the compiled Vite bundle from /app/frontend/dist and every /api/v1 route, which is why the Dockerfile exposes only port 8000 while Compose publishes that same container port twice, on host 8000 and host 3000 (upstream's UI convenience alias). There is no Gunicorn prefork, no Celery, and no Redis: clip jobs live in a SQLite-backed persistent batch queue drained by a bounded in-process thread pool, so queued work survives a restart but concurrency is capped by design. The Compose healthcheck (30s/10s/3 retries/40s start_period) overrides the image's own start-period=5s HEALTHCHECK, which matters because migrations run before uvicorn binds the socket.\n\nThe single most common first-boot failure is filesystem permissions, not configuration. The runtime stage creates a system user, chowns /app, chmods data and logs to 755, and switches to USER autoclip. Docker, however, creates missing bind-mount directories on the host as root:root, and those mounts shadow the pre-chowned image paths. The result is Errno 13 on autoclip.db, on data/temp transcodes, and on log rotation, usually surfacing as an unhealthy container or 'unable to open database file'. Always resolve the image uid:gid with `docker run --rm --entrypoint sh autoclip:local -c 'id -u autoclip; id -g autoclip'` and chown data, logs, and uploads before the first `docker compose up -d`.\n\nMemory behaves in two regimes. At idle the Python process (FastAPI, SQLAlchemy, pydantic, the bundled ONNX speaker-tracking models shipped as backend/assets/models/*.onnx, Pillow fonts and templates) rests around 0.8-1.2 GB RSS. Under load the real consumers are child processes: each yt-dlp download plus an ffmpeg 1080p-to-9:16 reframe with burned-in captions allocates roughly 250-450 MB for decoder frames, filter graphs, and libx264 lookahead. Three overlapping renders add about 1.2 GB on top of the core. That is why the sizing model books 1.6 GB app_core, 0.4 GB database_cache, 0.0 GB vector_index (AutoClip ships no vector database), and 2.0 GB os_headroom for kernel, page cache, and Caddy, summing to the 4.0 GB base_ram_gb. The hardened compose sets mem_limit: 3g, one gigabyte below that total, so a runaway render trips the cgroup OOM killer before the host OOM killer does; the reaped process is the largest RSS member of the cgroup, normally one ffmpeg child, and the persistent queue resumes the job after restart. Without the cap a 2 GB VPS loses the whole uvicorn process to exit 137.\n\nPersistence is three bind mounts: ./data (autoclip.db, projects, temp, output), ./logs, and ./uploads. SQLite is single-writer, so keep it on local NVMe with ext4 or xfs, never NFS, or batch commits surface 'database is locked'. Disk, not RAM, is the resource that actually runs out: a two-hour 1080p source plus its temp transcode and per-platform exports consume several gigabytes per project, so cron-prune data/temp and finished data/output. Backups are a stopped-container copy of ./data plus ./uploads and .env; Alembic migrations re-run automatically on startup after a version bump, so take that copy before checking out a new tag.\n\nNetworking is loopback-only by construction: both published ports are pinned to 127.0.0.1 and upstream's AUTOCLIP_BIND_HOST override is intentionally dropped so no environment variable can publish on 0.0.0.0. Caddy terminates TLS and reverse-proxies 127.0.0.1:3000, forwarding Connection/Upgrade headers so the WebSocket progress stream and the UI share one origin; AUTOCLIP_ALLOWED_HOSTS and AUTOCLIP_ALLOWED_ORIGINS must match the public domain or proxied requests fail with 403 and CORS errors while loopback curl still succeeds. Egress is the other external dependency: provider calls to DashScope, OpenRouter, Gemini, or SiliconFlow, plus yt-dlp extraction that datacenter IPs make bot-check prone. For the fully offline path, point OPENAI_BASE_URL at http://host.docker.internal:11434/v1 rather than 127.0.0.1, since container loopback is not the host; the extra_hosts host-gateway alias makes that resolvable on Linux.\n\nScaling bottlenecks are libx264 CPU throughput and single-node SQLite write serialization; there is no horizontal scale-out path. Scale vertically to 8 GB / 8 vCPU for a team, cap concurrent jobs, and keep the queue shallow. The MCP surface is deliberately out-of-process: the autoclip-mcp 1.8.5 distribution exposes backend.mcp_server:main on mcp 2.2.0 and is launched with uvx by an agent client, sharing the same clipping backend rather than running inside the container.",
+  "faqs": [
+    {
+      "question": "Does AutoClip need PostgreSQL, Redis, or a vector database like Dify does?",
+      "answer": "No. The official compose runs exactly one container: uvicorn serves the UI and API, SQLite stores the persistent batch queue, and a bounded thread pool executes jobs. There is no Celery, Redis, or vector index, which is why the sizing model's vector_index component is 0.0 GB and idle RAM stays near 1 GB."
+    },
+    {
+      "question": "Is a GPU required, and can AutoClip run fully offline?",
+      "answer": "No GPU is required: speaker tracking uses bundled CPU ONNX models and rendering uses ffmpeg/libx264. The README supports 100% offline operation with Ollama or LM Studio plus Whisper/SenseVoice. If you add a local LLM, budget roughly 6 GB VRAM for a 7B Q4 model, 10 GB for 14B, 22 GB for 32B, and 44 GB for 70B."
+    },
+    {
+      "question": "How do I point AutoClip at OpenRouter and what does it cost per video?",
+      "answer": "Set LLM_PROVIDER=openai, OPENAI_BASE_URL=https://openrouter.ai/api/v1, your API_OPENAI_API_KEY, and a catalog model id such as qwen/qwen4-35b-a3b. At the snapshot's $0.0525 per 1M blended tokens, moment selection and copywriting for one long video cost cents, versus roughly $29/month for a managed OpusClip-style seat."
+    },
+    {
+      "question": "How do AI agents drive AutoClip through MCP?",
+      "answer": "The repo publishes the autoclip-mcp package (version 1.8.5) with the entry point backend.mcp_server:main, built on mcp 2.2.0. Run uvx autoclip-mcp and register it in your agent's MCP client config; the repo root ships .mcp.json and server.json manifests. The MCP surface is separate from the Docker web stack but shares the same clipping backend."
+    },
+    {
+      "question": "What is the safe backup and upgrade procedure?",
+      "answer": "Stop the container (docker compose stop autoclip), copy ./data (SQLite database plus projects), ./uploads, and .env to offline storage, then check out the new release tag and run docker compose up -d --build. Alembic migrations apply automatically at startup; never edit the SQLite file while the app is writing."
+    },
+    {
+      "question": "Why does compose publish both port 3000 and port 8000?",
+      "answer": "They map to the same container listener: the FastAPI process serves the built Vite frontend and /api on port 8000, and upstream republishes it as 3000 for UI convenience. Reverse-proxy either one; the Caddyfile in this guide targets 127.0.0.1:3000, and WebSocket progress upgrades pass through automatically."
+    },
+    {
+      "question": "Why must I chown data, logs, and uploads before the first start?",
+      "answer": "The runtime stage creates a non-root system user and chowns /app inside the image, then runs as USER autoclip. Docker creates missing bind-mount directories on the host as root:root, and the mount shadows the pre-chowned image path, so SQLite writes, temp transcodes, and log files all fail with Errno 13. Resolve the uid:gid from the built image and chown the three directories once; after that the stack starts cleanly."
+    },
+    {
+      "question": "How do I reach a host-local Ollama or LM Studio from the container?",
+      "answer": "Set OPENAI_BASE_URL=http://host.docker.internal:11434/v1 and keep the extra_hosts host-gateway entry in the compose file. 127.0.0.1 inside the container is the container itself, so a host-loopback Ollama is unreachable and fails with Errno 111. Verify with docker compose exec -T autoclip curl -fsS http://host.docker.internal:11434/api/tags before blaming the provider configuration."
+    }
+  ]
+}
