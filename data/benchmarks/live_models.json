@@ -1,5 +1,5 @@
 {
-  "updated_at": "2026-12-31T07:08:53+00:00",
+  "updated_at": "2027-01-01T07:30:28+00:00",
   "probe_origin": "US Runner (GitHub Actions / Direct HTTPS)",
   "provider_probes": [
     {
@@ -8,7 +8,7 @@
       "region_hint": "US-Anycast (Cloudflare)",
       "http_status": 200,
       "reachable": true,
-      "us_probe_latency_ms": 115.1
+      "us_probe_latency_ms": 51.7
     },
     {
       "provider": "Groq",
@@ -16,7 +16,7 @@
       "region_hint": "US-West / Global Edge",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 109.1
+      "us_probe_latency_ms": 90.5
     },
     {
       "provider": "Together AI",
@@ -24,7 +24,7 @@
       "region_hint": "US-West",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 141.9
+      "us_probe_latency_ms": 136.0
     },
     {
       "provider": "Fireworks AI",
@@ -32,7 +32,7 @@
       "region_hint": "US-Multi",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 38.7
+      "us_probe_latency_ms": 17.3
     },
     {
       "provider": "Anthropic",
@@ -40,7 +40,7 @@
       "region_hint": "US-East / Edge",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 109.8
+      "us_probe_latency_ms": 66.7
     },
     {
       "provider": "OpenAI",
@@ -48,21 +48,11 @@
       "region_hint": "US-Multi",
       "http_status": 401,
       "reachable": true,
-      "us_probe_latency_ms": 51.1
+      "us_probe_latency_ms": 42.2
     }
   ],
   "model_count": 30,
   "models": [
-    {
-      "id": "meta-llama/llama-3.1-8b-instruct",
-      "name": "Meta: Llama 3.1 8B Instruct",
-      "provider": "meta-llama",
-      "context_length": 131072,
-      "input_per_1m_usd": 0.02,
-      "output_per_1m_usd": 0.04,
-      "blended_per_1m_usd": 0.025,
-      "is_open_weight": true
-    },
     {
       "id": "mistralai/mistral-nemo",
       "name": "Mistral: Mistral Nemo",
@@ -104,6 +94,26 @@
       "is_open_weight": true
     },
     {
+      "id": "deepseek/deepseek-v4.1-flash-1214",
+      "name": "DeepSeek: DeepSeek V4.1 Flash 1214",
+      "provider": "deepseek",
+      "context_length": 1048576,
+      "input_per_1m_usd": 0.03,
+      "output_per_1m_usd": 0.12,
+      "blended_per_1m_usd": 0.0525,
+      "is_open_weight": true
+    },
+    {
+      "id": "qwen/qwen4-35b-a3b",
+      "name": "Qwen: Qwen4 35B A3B",
+      "provider": "qwen",
+      "context_length": 1048576,
+      "input_per_1m_usd": 0.02,
+      "output_per_1m_usd": 0.15,
+      "blended_per_1m_usd": 0.0525,
+      "is_open_weight": true
+    },
+    {
       "id": "google/gemma-4-26b-a4b-it:tee",
       "name": "Google: Gemma 4 26B A4B  (TEE)",
       "provider": "google",
@@ -111,6 +121,16 @@
       "input_per_1m_usd": 0.032,
       "output_per_1m_usd": 0.117,
       "blended_per_1m_usd": 0.0533,
+      "is_open_weight": true
+    },
+    {
+      "id": "google/gemma-4-26b-a4b-it",
+      "name": "Google: Gemma 4 26B A4B ",
+      "provider": "google",
+      "context_length": 262144,
+      "input_per_1m_usd": 0.0329,
+      "output_per_1m_usd": 0.1206,
+      "blended_per_1m_usd": 0.0548,
       "is_open_weight": true
     },
     {
@@ -141,6 +161,16 @@
       "input_per_1m_usd": 0.0296,
       "output_per_1m_usd": 0.136,
       "blended_per_1m_usd": 0.0562,
+      "is_open_weight": true
+    },
+    {
+      "id": "meta-llama/llama-3.1-8b-instruct",
+      "name": "Meta: Llama 3.1 8B Instruct",
+      "provider": "meta-llama",
+      "context_length": 131072,
+      "input_per_1m_usd": 0.05,
+      "output_per_1m_usd": 0.08,
+      "blended_per_1m_usd": 0.0575,
       "is_open_weight": true
     },
     {
@@ -181,36 +211,6 @@
       "input_per_1m_usd": 0.029,
       "output_per_1m_usd": 0.175,
       "blended_per_1m_usd": 0.0655,
-      "is_open_weight": true
-    },
-    {
-      "id": "qwen/qwen4-35b-a3b:batch",
-      "name": "Qwen: Qwen4 35B A3B (batch)",
-      "provider": "qwen",
-      "context_length": 1048576,
-      "input_per_1m_usd": 0.03,
-      "output_per_1m_usd": 0.18,
-      "blended_per_1m_usd": 0.0675,
-      "is_open_weight": true
-    },
-    {
-      "id": "deepseek/deepseek-v4-flash-0731:batch",
-      "name": "DeepSeek: DeepSeek V4 Flash 0731 (batch)",
-      "provider": "deepseek",
-      "context_length": 1048576,
-      "input_per_1m_usd": 0.048,
-      "output_per_1m_usd": 0.144,
-      "blended_per_1m_usd": 0.072,
-      "is_open_weight": true
-    },
-    {
-      "id": "deepseek/deepseek-v4.1-flash-1214:batch",
-      "name": "DeepSeek: DeepSeek V4.1 Flash 1214 (batch)",
-      "provider": "deepseek",
-      "context_length": 1048576,
-      "input_per_1m_usd": 0.05,
-      "output_per_1m_usd": 0.15,
-      "blended_per_1m_usd": 0.075,
       "is_open_weight": true
     },
     {
