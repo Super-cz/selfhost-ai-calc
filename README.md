@@ -7,7 +7,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 
 ---
 
-## Verified Self-Hosting Sizing Matrix (34 Tools)
+## Verified Self-Hosting Sizing Matrix (35 Tools)
 
 | Tool Calculator | Category | Min RAM | Base CPU | GPU Needed | Cheapest Matched Host | Interactive Tool |
 | :--- | :--- | ---: | ---: | :--- | :--- | :--- |
@@ -25,6 +25,7 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 | [`next-ai-draw-io`](https://super-cz.github.io/selfhost-ai-calc/tools/next-ai-draw-io/) | MCP Servers | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/next-ai-draw-io/) |
 | [`qdrant`](https://super-cz.github.io/selfhost-ai-calc/tools/qdrant/) | RAG & Vector DB | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/qdrant/) |
 | [`activepieces`](https://super-cz.github.io/selfhost-ai-calc/tools/activepieces/) | MCP Servers | 4.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/activepieces/) |
+| [`toonflow-app`](https://super-cz.github.io/selfhost-ai-calc/tools/toonflow-app/) | Workflow Automation | 4.0 GB | 4 vCPU | Optional | $8.49/mo (Hetzner CX32) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/toonflow-app/) |
 | [`autoclip`](https://super-cz.github.io/selfhost-ai-calc/tools/autoclip/) | MCP Servers | 4.0 GB | 4 vCPU | Optional | $8.49/mo (Hetzner CX32) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/autoclip/) |
 | [`ffmpeg-skill`](https://super-cz.github.io/selfhost-ai-calc/tools/ffmpeg-skill/) | MCP Servers | 4.0 GB | 4 vCPU | Optional | $8.49/mo (Hetzner CX32) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/ffmpeg-skill/) |
 | [`trail-code`](https://super-cz.github.io/selfhost-ai-calc/tools/trail-code/) | MCP Servers | 2.0 GB | 2 vCPU | Optional | $4.59/mo (Hetzner CX22) | [Open Calculator](https://super-cz.github.io/selfhost-ai-calc/tools/trail-code/) |
@@ -56,10 +57,10 @@ Automated daily benchmarks sizing real-world **RAM, vCPU, NVMe storage, and GPU 
 - [flowplan vs gaia](https://super-cz.github.io/selfhost-ai-calc/comparisons/flowplan-vs-gaia/) — RAM, GPU & TCO Matrix
 - [flowplan vs n8n](https://super-cz.github.io/selfhost-ai-calc/comparisons/flowplan-vs-n8n/) — RAM, GPU & TCO Matrix
 - [flowplan vs tooljet](https://super-cz.github.io/selfhost-ai-calc/comparisons/flowplan-vs-tooljet/) — RAM, GPU & TCO Matrix
+- [flowplan vs toonflow-app](https://super-cz.github.io/selfhost-ai-calc/comparisons/flowplan-vs-toonflow-app/) — RAM, GPU & TCO Matrix
 - [gaia vs n8n](https://super-cz.github.io/selfhost-ai-calc/comparisons/gaia-vs-n8n/) — RAM, GPU & TCO Matrix
 - [gaia vs tooljet](https://super-cz.github.io/selfhost-ai-calc/comparisons/gaia-vs-tooljet/) — RAM, GPU & TCO Matrix
-- [n8n vs tooljet](https://super-cz.github.io/selfhost-ai-calc/comparisons/n8n-vs-tooljet/) — RAM, GPU & TCO Matrix
-- [ollama vs vllm](https://super-cz.github.io/selfhost-ai-calc/comparisons/ollama-vs-vllm/) — RAM, GPU & TCO Matrix
+- [gaia vs toonflow-app](https://super-cz.github.io/selfhost-ai-calc/comparisons/gaia-vs-toonflow-app/) — RAM, GPU & TCO Matrix
 
 ## Latest Daily LLM API Benchmark Snapshot (`2027-01-02`)
 
