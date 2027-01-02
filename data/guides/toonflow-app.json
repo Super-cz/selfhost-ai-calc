@@ -1,0 +1,178 @@
+{
+  "slug": "toonflow-app",
+  "title": "Toonflow Self-Hosting Guide & Hardware Sizing Calculator (2026)",
+  "repo_full_name": "HBAI-Ltd/Toonflow-app",
+  "repo_url": "https://github.com/HBAI-Ltd/Toonflow-app",
+  "category": "Workflow Automation",
+  "updated_at": "2027-01-02",
+  "verified_version": "v2.2.0",
+  "stars_snapshot": 26107,
+  "license": "MIT",
+  "summary": "Toonflow is an MIT-licensed AI short-drama and motion-comic studio: a Bun 1.4.5 monorepo serving a Vue 3 infinite canvas, pi-agent-core AI agents, storyboarding, and batch image/video generation from a single container with ffmpeg and whisper.cpp bundled. Upstream compose persists everything to one /app/data volume on port 3000 — no external database, cache, or vector service.",
+  "verdict_150w": "Toonflow is one Bun 1.4.5 container, not a nine-service stack: a single JavaScriptCore process serves the Vue 3 canvas, HTTP/WebSocket API, MCP endpoint, and staged plugin modules, while ffmpeg and a source-compiled whisper-cli run as child jobs reaped by init: true. Idle RSS is 0.6-1.0 GB, but the production floor is 4 GB: on a 2 GB VPS the kernel OOM-kills bun the first time a whisper transcription overlaps a 1080p encode, losing in-flight renders. Self-host for private character and scene assets, provider freedom (OpenRouter qwen4-35b-a3b at $0.0525 per 1M blended tokens, or a local OpenAI-compatible endpoint), and unmetered canvas sessions. Pick managed creative-AI SaaS when nobody owns disk growth: generated video fills a 60 GB volume in weeks and ENOSPC surfaces mid-render, not at boot. The top operational risk is treating /app/data as disposable - a single-writer file store holding every workspace, asset, and provider credential. Archive the named volume before every rebuild; never run two replicas against it.",
+  "hardware_profile": {
+    "base_ram_gb": 4.0,
+    "per_10_users_ram_gb": 1.0,
+    "base_vcpu": 4,
+    "base_disk_gb": 60,
+    "requires_gpu": false,
+    "optional_local_llm": true,
+    "gpu_vram_tiers": {
+      "7b_q4": 6,
+      "14b_q4": 10,
+      "32b_q4": 22,
+      "70b_q4": 44
+    },
+    "memory_breakdown_gb": {
+      "app_core": 1.6,
+      "database_cache": 0.7,
+      "vector_index": 0.3,
+      "os_headroom": 1.4
+    },
+    "saas_cloud_equivalent_usd_mo": 39.0
+  },
+  "docker_compose_template": {
+    "compose_yaml": "services:\n  toonflow:\n    # Built locally from the repo Dockerfile; upstream publishes no registry image,\n    # so never run `docker compose pull` (it would fail on toonflow:v2.2.0).\n    build:\n      context: .\n      dockerfile: Dockerfile\n    image: toonflow:v2.2.0\n    init: true\n    restart: unless-stopped\n    stop_grace_period: 30s\n    environment:\n      NODE_ENV: production\n      TOONFLOW_SERVER_PORT: \"3000\"\n      TOONFLOW_DATA_DIR: /app/data\n      TOONFLOW_ADVERTISE_LOOPBACK: \"1\"\n      TZ: ${TZ:-UTC}\n    ports:\n      - \"127.0.0.1:3000:3000\"\n    volumes:\n      - toonflowData:/app/data\n    security_opt:\n      - no-new-privileges:true\n    cap_drop:\n      - ALL\n    pids_limit: 512\n    healthcheck:\n      test: [\"CMD\", \"bun\", \"-e\", \"fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"]\n      interval: 30s\n      timeout: 5s\n      retries: 5\n      start_period: 40s\n    logging:\n      driver: json-file\n      options:\n        max-size: \"10m\"\n        max-file: \"3\"\n\nvolumes:\n  toonflowData:\n",
+    "default_port": 3000,
+    "container_service_name": "toonflow",
+    "env_vars": [
+      {
+        "name": "TOONFLOW_SERVER_PORT",
+        "default": "3000",
+        "description": "HTTP + WebSocket listen port inside the container. Upstream compose.yaml sets it to \"3000\" and the Dockerfile EXPOSEs 3000; it must stay equal to the container side of the ports mapping and to the port hard-coded in the healthcheck URL, otherwise the container reports unhealthy while the app is fine.",
+        "required": true
+      },
+      {
+        "name": "TOONFLOW_DATA_DIR",
+        "default": "/app/data",
+        "description": "Persistence root for workspaces, generated assets, and provider settings. Baked into the image as ENV TOONFLOW_DATA_DIR=/app/data and must match the toonflowData volume mount; a mismatch silently writes projects into the container layer, where they vanish on the next rebuild.",
+        "required": true
+      },
+      {
+        "name": "TOONFLOW_ADVERTISE_LOOPBACK",
+        "default": "1",
+        "description": "Upstream compose default \"1\": the server advertises loopback addresses so same-host browser and desktop clients discover it. Keep 1 while Caddy runs on the same machine; if remote browsers receive 127.0.0.1 API/asset URLs (broken canvas, CORS errors in the console), flip it to \"0\" and re-test before blaming the proxy.",
+        "required": false
+      },
+      {
+        "name": "NODE_ENV",
+        "default": "production",
+        "description": "Set to production by the Dockerfile; switches the Bun server and the staged plugin modules (nodes, tools, ext, panel, skills) to production behavior. Redeclaring it in compose is documentation only — do not set it to development in a deployed stack.",
+        "required": false
+      },
+      {
+        "name": "TZ",
+        "default": "UTC",
+        "description": "Container timezone for the Debian-based oven/bun:1.4.5 image. Affects log timestamps and subtitle/time rendering in ffmpeg jobs. Override through a .env file next to compose.prod.yaml; the image itself ships no TZ default.",
+        "required": false
+      }
+    ],
+    "reverse_proxy_caddyfile": "# Single upstream: web UI, REST API, MCP endpoint, and WebSocket all share port 3000 —\n# no path split, no second service. Caddy upgrades WebSockets automatically.\ntoonflow.example.com {\n  encode zstd gzip\n  reverse_proxy 127.0.0.1:3000 {\n    # Unbuffered agent token streams and generation progress (SSE/chunked).\n    flush_interval -1\n    transport http {\n      # 0 = no timeout: batch video jobs can hold a connection for many minutes.\n      read_timeout 0\n      write_timeout 0\n    }\n    header_up X-Real-IP {remote_host}\n  }\n}"
+  },
+  "deployment_steps": [
+    {
+      "step_title": "1. Preflight the host and pin source at v2.2.0",
+      "description": "Verify at least 4 GB RAM (8 GB for teams doing batch renders), 4 vCPU, and 60 GB free disk. Docker Engine with the compose v2 plugin is required. Clone the verified release tag — package.json still reads 2.0.0, but v2.2.0 is the authoritative release. Upstream ships build: . with no registry image, so you build from source.",
+      "commands": "free -h && nproc && df -h /var/lib/docker\ndocker compose version\ngit clone --branch v2.2.0 --depth 1 https://github.com/HBAI-Ltd/Toonflow-app.git ~/stacks/toonflow\ncd ~/stacks/toonflow"
+    },
+    {
+      "step_title": "2. Build the multi-stage image on the deployment architecture",
+      "description": "Save this guide's hardened template as compose.prod.yaml in the repo root (the build context is the repo, so run compose from there). The Dockerfile has four stages: whisper (cmake/g++ build of whisper.cpp), assets on --platform=$BUILDPLATFORM (Vite and multiTenant output is architecture-neutral, so the bundler never runs under QEMU), builder (target-platform bun install plus build.ts and stageModules.ts), and the runtime layer with ffmpeg and fonts-noto-cjk. Build natively on the host you will run on; expect a few GB of peak RAM during compilation. The image tag is local-only.",
+      "commands": "docker compose -f compose.prod.yaml config -q\ndocker compose -f compose.prod.yaml build --pull toonflow\ndocker images --format '{{.Repository}}:{{.Tag}} {{.Size}}' toonflow:v2.2.0"
+    },
+    {
+      "step_title": "3. Start the stack and watch first boot",
+      "description": "First boot seeds /app/data/workspaces/myProject and loads the staged nodes, tools, ext, panel, and skills modules copied to build/multiTenant. init: true (an upstream default) gives PID 1 a reaper so ffmpeg and whisper-cli children do not become zombies across batch renders; stop_grace_period 30s lets an in-flight encode finish. Ctrl-C detaches from the log stream without stopping the container.",
+      "commands": "docker compose -f compose.prod.yaml up -d\ndocker compose -f compose.prod.yaml logs -f --tail=80 toonflow"
+    },
+    {
+      "step_title": "4. Verify health, memory headroom, and persistence",
+      "description": "Expect HTTP 200 on loopback, health status healthy after the 40s start_period, OOMKilled=false, and the seeded workspace directory present. Record idle RSS with docker stats as your baseline, and confirm the cgroup memory ceiling matches your sizing assumption before loading real projects.",
+      "commands": "curl -fsS -o /dev/null -w '%{http_code}\\n' http://127.0.0.1:3000/\ndocker stats --no-stream toonflow\ndocker inspect \"$(docker compose -f compose.prod.yaml ps -q toonflow)\" --format '{{.State.Health.Status}} OOMKilled={{.State.OOMKilled}} MemLimit={{.HostConfig.Memory}} PidsLimit={{.HostConfig.PidsLimit}}'\ndocker compose -f compose.prod.yaml exec toonflow ls -la /app/data/workspaces\ndocker compose -f compose.prod.yaml exec toonflow du -sh /app/data"
+    },
+    {
+      "step_title": "5. Terminate TLS with Caddy and validate streaming",
+      "description": "Replace toonflow.example.com with your hostname. Caddy provisions TLS automatically and upgrades WebSockets; flush_interval -1 keeps agent token streams and generation progress unbuffered, and zero read/write timeouts survive long video jobs. Then open the canvas, confirm live agent output, and configure provider API keys in the settings UI — they persist under /app/data, so they are captured by the volume backup.",
+      "commands": "sudo tee /etc/caddy/Caddyfile >/dev/null <<'EOF'\ntoonflow.example.com {\n  encode zstd gzip\n  reverse_proxy 127.0.0.1:3000 {\n    flush_interval -1\n    transport http {\n      read_timeout 0\n      write_timeout 0\n    }\n    header_up X-Real-IP {remote_host}\n  }\n}\nEOF\nsudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy\ncurl -sI https://toonflow.example.com | head -n 1\ncurl -s -o /dev/null -w 'ws-upgrade=%{http_code}\\n' -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' https://toonflow.example.com/"
+    }
+  ],
+  "troubleshooting": [
+    {
+      "error_signature": "OOMKilled=true in docker inspect; dmesg shows 'Out of memory: Killed process ... (bun)'",
+      "cause": "A whisper-cli transcription overlapping an ffmpeg encode exceeds host RAM. On 2 GB hosts the kernel kills the Bun server during the first concurrent media job; the container restarts and loses in-flight renders.",
+      "fix_commands": "free -m\nsudo dmesg -T | grep -i -E 'oom|killed process' | tail -n 10\n# Move to >= 4 GB RAM and serialize batch renders. Emergency swap buffer (not a RAM substitute):\nsudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile"
+    },
+    {
+      "error_signature": "error: lockfile had changes, but lockfile is frozen",
+      "cause": "The build ran from a dirty checkout or a ref where bun.lock disagrees with package.json. The repo pins four patchedDependencies (@vue-flow/core@1.48.2, @vue-flow/minimap@1.5.4, @earendil-works/pi-agent-core@0.85.1, @earendil-works/pi-coding-agent@0.85.1); if the patches/ directory or the lockfile is out of sync, bun install --frozen-lockfile refuses to mutate the lockfile inside the Docker build and the assets/builder stages fail.",
+      "fix_commands": "git status --porcelain\ngit fetch --tags && git checkout v2.2.0\ndocker compose -f compose.prod.yaml build --no-cache --pull toonflow"
+    },
+    {
+      "error_signature": "exec /usr/local/bin/whisper-cli: exec format error",
+      "cause": "Architecture mismatch: whisper-cli was compiled for a different CPU architecture than the running host (for example an amd64 image on arm64). Cross-builds under QEMU also break the native-dependency builder stage.",
+      "fix_commands": "uname -m && docker info --format '{{.Architecture}}'\n# Rebuild natively on the deployment host; the assets stage already avoids QEMU via BUILDPLATFORM:\ndocker compose -f compose.prod.yaml build --no-cache --pull toonflow"
+    },
+    {
+      "error_signature": "EACCES: permission denied, mkdir '/app/data/workspaces'",
+      "cause": "A root-owned host bind mount was substituted for the named volume while the image runs as USER bun (the Dockerfile chowns only the baked-in data directory to bun:bun). The server cannot create /app/data/workspaces and crash-loops. Docker seeds a fresh named volume from the image content with ownership intact, which is why the template keeps toonflowData:/app/data instead of ./data:/app/data.",
+      "fix_commands": "docker compose -f compose.prod.yaml exec toonflow id bun\ndocker compose -f compose.prod.yaml logs --tail=50 toonflow\n# If you insist on a bind mount, match the uid:gid reported above (1000:1000 in oven/bun):\nsudo chown -R 1000:1000 ./data\n# Preferred: restore the named volume from the template and re-seed:\ndocker compose -f compose.prod.yaml down\ndocker volume inspect toonflow_toonflowData --format '{{.Mountpoint}}'"
+    },
+    {
+      "error_signature": "WebSocket connection to 'wss://toonflow.example.com/...' failed (browser console); agent output stalls mid-stream",
+      "cause": "The reverse proxy buffers SSE/token streams, strips the Upgrade/Connection headers, or applies an idle timeout that kills long generation jobs. The canvas and the pi-agent-core runtime depend on live WebSocket and streaming responses, so a proxy that looks fine for plain HTTP still breaks agent output mid-stream.",
+      "fix_commands": "sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy\n# Keep flush_interval -1 and transport read_timeout/write_timeout 0 from the template;\n# Caddy upgrades WebSockets automatically, so no explicit Upgrade header is required.\ncurl -s -o /dev/null -w '%{http_code}\\n' -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' https://toonflow.example.com/\njournalctl -u caddy -n 50 --no-pager"
+    },
+    {
+      "error_signature": "Bind for 127.0.0.1:3000 failed: port is already allocated",
+      "cause": "Another service (Grafana, a Node dev server, a second compose project) already holds host port 3000. The loopback binding is intentional — do not 'fix' this by publishing 0.0.0.0.",
+      "fix_commands": "sudo ss -ltnp 'sport = :3000'\n# Change the host side to 127.0.0.1:3001:3000 in compose.prod.yaml, point Caddy at 127.0.0.1:3001, then:\ndocker compose -f compose.prod.yaml up -d && sudo systemctl reload caddy"
+    },
+    {
+      "error_signature": "OOMKilled=true while `free -m` on the host still shows free memory; or container exits with code 137 during batch renders",
+      "cause": "A cgroup ceiling, not host exhaustion. Docker's HostConfig.Memory, a deploy.resources.limits.memory override, or MemoryMax on docker.service caps the container below the 4 GB sizing floor, so the kernel kills the largest process (bun or an ffmpeg child) even though the host has headroom. pids_limit 512 can add a second, unrelated failure: fork/clone returning EAGAIN under heavy ffmpeg and whisper thread fan-out.",
+      "fix_commands": "docker inspect \"$(docker compose -f compose.prod.yaml ps -q toonflow)\" --format 'MemLimit={{.HostConfig.Memory}} PidsLimit={{.HostConfig.PidsLimit}}'\ncat /sys/fs/cgroup/system.slice/docker.service/memory.max 2>/dev/null\nsystemctl show docker -p MemoryMax\ndocker compose -f compose.prod.yaml exec toonflow cat /sys/fs/cgroup/memory.max\n# Remove any mem_limit / deploy.resources override, or raise pids_limit to 2048 if you see 'Resource temporarily unavailable' in the logs:\ndocker compose -f compose.prod.yaml up -d --force-recreate toonflow"
+    },
+    {
+      "error_signature": "Browser console: 'Access to fetch at http://127.0.0.1:3000/... from origin https://toonflow.example.com has been blocked by CORS policy', or canvas assets 404 while the page itself loads",
+      "cause": "The server advertised loopback URLs to a remote client. TOONFLOW_ADVERTISE_LOOPBACK=1 (the upstream default) is correct only when the browser and the proxy share the host; a remote browser then resolves 127.0.0.1 to itself, requests fail or trip CORS/mixed-content rules, and the failure looks like a proxy bug. A second cause is TLS termination that does not forward the original Host, so the app builds http:// links under an https:// origin.",
+      "fix_commands": "curl -s https://toonflow.example.com/ | grep -o '127\\.0\\.0\\.1[:0-9]*' | head\n# Set TOONFLOW_ADVERTISE_LOOPBACK to \"0\" in compose.prod.yaml, then:\ndocker compose -f compose.prod.yaml up -d --force-recreate toonflow\ncurl -sI https://toonflow.example.com | grep -i -E 'strict-transport|server'\n# Confirm Caddy is forwarding the original host and client IP:\nsudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy"
+    },
+    {
+      "error_signature": "After a tag upgrade the server exits on boot or workspaces fail to open (JSON parse / unknown field errors in /app/data), and restarting the old image is the only way to get the canvas back",
+      "cause": "Persistence is a file-backed workspace store with no external database and no migration service: the new build reads and rewrites project files in place, so a data-format change between tags is applied on first write. If the new release expects a newer layout, the store is partially rewritten and the previous image can no longer read every file.",
+      "fix_commands": "# Always snapshot before an upgrade (quiesce first, single writer):\ndocker compose -f compose.prod.yaml stop toonflow\ndocker run --rm -v toonflow_toonflowData:/data -v \"$PWD\":/backup alpine tar czf /backup/toonflow-data-preupgrade.tgz -C /data .\ndocker volume ls | grep toonflowData\n# Roll back by pinning the previous tag and restoring the archive:\ndocker run --rm -v toonflow_toonflowData:/data -v \"$PWD\":/backup alpine sh -c 'rm -rf /data/* && tar xzf /backup/toonflow-data-preupgrade.tgz -C /data'\ndocker compose -f compose.prod.yaml up -d"
+    },
+    {
+      "error_signature": "ffmpeg: Cannot allocate memory / ENOSPC: No space left on device during a batch render; renders fail mid-job while the container stays up",
+      "cause": "Generated clips, extracted frames, and whisper outputs accumulate in /app/data/workspaces on the toonflowData volume. Disk exhaustion is a runtime failure, not a startup one, so healthchecks stay green while jobs die. json-file logs capped at 10m x 3 are not the culprit; the asset volume is.",
+      "fix_commands": "docker system df -v | sed -n '1,40p'\ndocker compose -f compose.prod.yaml exec toonflow du -sh /app/data/workspaces\ndocker run --rm -v toonflow_toonflowData:/data alpine du -sh /data\n# Archive finished projects off the volume, then reclaim space:\ndocker run --rm -v toonflow_toonflowData:/data -v \"$PWD\":/backup alpine tar czf /backup/toonflow-archive.tgz -C /data workspaces\ndocker run --rm -v toonflow_toonflowData:/data alpine df -h /data"
+    }
+  ],
+  "architecture_notes": "Toonflow is a single-process topology. One Bun 1.4.5 (JavaScriptCore) server started by CMD [\"bun\", \"build/server/index.js\"] serves the compiled Vue 3 canvas, HTTP and WebSocket traffic, the MCP endpoint (build/mcp), and the plugin modules staged at build time under build/nodes, build/tools, build/ext, build/panel, and build/skills, with the multi-tenant delivery bundle copied from /app/delivery to build/multiTenant. Media work runs as child processes: ffmpeg for frame extraction, subtitle burn-in (fonts-noto-cjk is installed for CJK glyphs) and muxing, plus a whisper-cli compiled from source in the Dockerfile's whisper stage and copied to /usr/local/bin. Upstream sets init: true so PID 1 reaps those children; without it, zombie ffmpeg processes accumulate across batch renders and eventually collide with the pids_limit. The hardened template adds no-new-privileges, cap_drop ALL, a loopback-only publish, and a json-file log cap - all safe because the container already runs as the unprivileged USER bun and needs no Linux capabilities.\n\nThere is no PostgreSQL, Redis, or Qdrant, and nothing to size, patch, or back up outside the container. Persistence is a file-backed workspace store under /app/data (seeded with workspaces/myProject) on the toonflowData named volume. The 4.0 GB floor decomposes as 1.6 GB app_core (JSC heap, pi-agent-core conversation and tool state, per-session canvas graphs) + 0.7 GB database_cache (embedded file store plus page cache for project assets) + 0.3 GB vector_index (in-process asset and scene search, not an external engine) + 1.4 GB os_headroom for media spikes = 4.0 GB. Idle RSS sits near 0.6-1.0 GB; the spikes come from children. Each concurrent 1080p ffmpeg encode holds roughly 150-500 MB depending on codec and filter complexity, and whisper-cli scales with model size - about 0.4 GB for base/small versus 3 GB-plus for large. Batch video generation multiplies both, which is why 2 GB hosts get OOM-killed on the first overlap and why 4 GB is the floor rather than a recommendation. base_vcpu is 4 because ffmpeg and whisper are CPU-bound and multi-threaded: with 2 vCPU a single encode saturates the box and the Bun event loop starves, so the canvas lags even though memory looks fine. Once OOM kills stop, add cores before adding RAM. requires_gpu is false - whisper-cli is a CPU build and image/video generation is delegated to provider APIs; the 6/10/22/44 GB VRAM tiers apply only to an optional local OpenAI-compatible sidecar.\n\nPersistence guarantees are filesystem-grade: single writer, no replication, no point-in-time recovery, and no migration service. Because the store is rewritten in place, an upgrade can change the on-disk format on first write; snapshot the volume with the container stopped before every tag bump and keep the previous image tag as a rollback path. Two replicas sharing one volume will corrupt workspace state, so scale vertically (8 GB and 8 vCPU for batch teams) or shard teams into separate instances - the multiTenant modules isolate teams inside one deployment but do not make it horizontally scalable.\n\nNetworking is one port. The container publishes 127.0.0.1:3000 only, matching upstream, so the web UI, REST API, MCP endpoint, and WebSocket upgrade all arrive through Caddy on a single upstream with no path split. Caddy upgrades WebSockets automatically; flush_interval -1 and zero read/write timeouts are what keep agent token streams and long video jobs alive. TOONFLOW_ADVERTISE_LOOPBACK=1 assumes same-host clients - if remote browsers receive 127.0.0.1 URLs, requests fail or trip CORS and mixed-content rules, which is misdiagnosed as a proxy fault.\n\nThe real bottlenecks, in order: CPU saturation from ffmpeg and whisper starving the event loop (canvas lag, slow agent responses); disk capacity and IOPS for generated video assets, where exhaustion appears as ENOSPC mid-render while the healthcheck stays green; and provider API rate limits during batch generation. Keep renders serialized on 4 GB hosts, watch cgroup memory.max rather than host free memory when diagnosing OOM kills, and track volume size and health status as first-class metrics.",
+  "faqs": [
+    {
+      "question": "Does Toonflow need PostgreSQL, Redis, or a vector database like Dify does?",
+      "answer": "No. The upstream compose.yaml runs one service: a Bun container with ffmpeg and whisper-cli inside. Projects, assets, and settings are file-backed under /app/data on the toonflowData volume. There is no external DBMS, cache, or vector engine to size, patch, or back up — which is why the RAM floor is 4 GB instead of Dify's 8 GB."
+    },
+    {
+      "question": "Is a GPU required for image and video generation?",
+      "answer": "Not for the platform itself. Generation calls your chosen providers' APIs; configure keys in the settings UI and they persist under /app/data. The bundled whisper-cli is a CPU build. requires_gpu is false, while optional_local_llm is true if you point a provider at a local OpenAI-compatible server — the 6/10/22/44 GB VRAM tiers apply to that sidecar, not to Toonflow."
+    },
+    {
+      "question": "Can I run Toonflow on a 2 GB VPS?",
+      "answer": "It may idle near 1 GB, but the first overlap of a whisper transcription and a 1080p ffmpeg encode triggers an OOM kill of the bun process. 4 GB is the production floor for solo creators; 8 GB for teams running batch video generation or medium/large whisper models. Swap buys seconds, not stability."
+    },
+    {
+      "question": "How fast does disk fill, and what should I monitor?",
+      "answer": "Budget 60 GB base: the image carries whisper.cpp, ffmpeg, and CJK fonts, and every generated clip batch lands in /app/data/workspaces. Video assets dominate growth - archive finished projects to object storage and watch docker system df -v plus du -sh on the volume mountpoint. Disk-full failures surface as ENOSPC mid-render, not at startup, so the container can stay healthy while jobs die."
+    },
+    {
+      "question": "How do I back up and upgrade safely?",
+      "answer": "Stop the container so the single-writer file store is quiescent, archive the named volume, then rebuild at the new tag: docker compose -f compose.prod.yaml stop toonflow && docker run --rm -v toonflow_toonflowData:/data -v \"$PWD\":/backup alpine tar czf /backup/toonflow-data.tgz -C /data . - verify the real volume name with docker volume ls first. The volume survives image rebuilds; never run two replicas against it, and read the release notes for data-format changes, because in-place rewrites are not reversible without the archive and the previous image tag."
+    },
+    {
+      "question": "What does the $39/month SaaS-equivalent figure mean?",
+      "answer": "Toonflow is MIT-licensed with no vendor subscription. The figure is the managed-infrastructure equivalent: a 4 GB/4 vCPU cloud VM (~$24–28), 60 GB block storage (~$5–6), and a ~$5 baseline token budget at OpenRouter snapshot rates (qwen4-35b-a3b blends $0.0525 per 1M tokens; mistral-nemo $0.0293). Image and video generation APIs are billed separately by your provider and dominate real spend."
+    }
+  ]
+}
